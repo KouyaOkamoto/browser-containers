@@ -1,0 +1,105 @@
+// 各タブの fetch を横取りし、/@<コンテナ名>/<ポート>/... を該当するコンテナのタブへ渡す。
+// いつ止められても困らないよう、メモリには状態を持たない（接続中のDBを除く）。
+import { emit } from './src/core/events.js';
+import { listAlive } from './src/core/locks.js';
+import { IdbStore } from './src/core/store-idb.js';
+
+const TIMEOUT = 10_000;
+const SCOPE_PATH = new URL('./', self.location.href).pathname;
+const SERVER = /^@([a-z0-9][a-z0-9_.-]*)\/(\d+)(\/.*)?$/;
+// サーバーのソースを、コンテナのファイルシステムから import するための内部用の経路
+const SOURCE = /^@@fs\/([0-9a-f]+)(\/.*)$/;
+
+let store;
+const openStore = () => (store ??= IdbStore.open().catch((error) => { store = undefined; throw error; }));
+
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener('message', (event) => {
+  const [port] = event.ports;
+  if (event.data?.type === 'claim') {
+    event.waitUntil(self.clients.claim().then(() => port.postMessage(true)));
+  } else if (event.data?.type === 'whoami') {
+    port.postMessage(event.source.id);
+  }
+});
+
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  // fetch("/@api/...") のような絶対パスは、サブパスで配信していても受け付ける
+  const path = url.pathname.startsWith(SCOPE_PATH + '@')
+    ? url.pathname.slice(SCOPE_PATH.length)
+    : url.pathname.slice(1);
+  const source = SOURCE.exec(path);
+  if (source) return event.respondWith(readSource(source[1], decodeURIComponent(source[2])));
+  const server = SERVER.exec(path);
+  if (server) {
+    const [, name, port, rest = '/'] = server;
+    event.respondWith(forward(event.request, name, Number(port), rest + url.search));
+  }
+});
+
+const failure = (status, code, message) => new Response(`${message}\n`, {
+  status,
+  headers: { 'content-type': 'text/plain; charset=utf-8', 'x-container-error': code },
+});
+
+async function findClient(containerId) {
+  const alive = (await listAlive()).get(containerId);
+  return alive && self.clients.get(alive.clientId);
+}
+
+/** タブに依頼し、返事を待つ。時間内に返らなければ undefined。 */
+function ask(client, message, transfer = []) {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const timer = setTimeout(() => { port1.close(); resolve(undefined); }, TIMEOUT);
+    port1.onmessage = ({ data }) => { clearTimeout(timer); port1.close(); resolve(data); };
+    client.postMessage(message, [port2, ...transfer]);
+  });
+}
+
+async function forward(request, name, port, path) {
+  const target = { container: name, port, method: request.method, path };
+  const started = performance.now();
+  emit('net.request', target);
+  const response = await dispatch(request, name, port, path).catch((error) => (
+    failure(502, 'gateway', `転送に失敗しました: ${error.message}`)
+  ));
+  emit('net.response', {
+    ...target,
+    status: response.status,
+    error: response.headers.get('x-container-error') ?? undefined,
+    ms: Math.round(performance.now() - started),
+  });
+  return response;
+}
+
+async function dispatch(request, name, port, path) {
+  const container = await (await openStore()).findContainer(name);
+  if (!container) return failure(502, 'name-not-found', `${name} という名前のコンテナはありません`);
+  const client = await findClient(container.id);
+  if (!client) return failure(502, 'not-running', `${name} は停止しています`);
+  const body = ['GET', 'HEAD'].includes(request.method) ? null : await request.arrayBuffer();
+  const reply = await ask(client, {
+    type: 'request',
+    id: container.id,
+    port,
+    request: { method: request.method, path, headers: [...request.headers], body },
+  }, body ? [body] : []);
+  if (!reply) return failure(504, 'timeout', `${name}:${port} が${TIMEOUT / 1000}秒以内に応答しません`);
+  if (reply.error) return failure(502, reply.error.code, reply.error.message);
+  return new Response(reply.body, { status: reply.status, headers: reply.headers });
+}
+
+async function readSource(containerId, path) {
+  const client = await findClient(containerId);
+  const reply = client && await ask(client, { type: 'source', id: containerId, path });
+  if (!reply || reply.error) {
+    return failure(404, 'source', reply?.error?.message ?? 'コンテナが応答しません');
+  }
+  return new Response(reply.body, {
+    headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}

@@ -1,0 +1,127 @@
+import { ContainerError } from '../core/errors.js';
+import { emit } from '../core/events.js';
+import { acquire, acquireRun, aliveLock } from '../core/locks.js';
+import { OverlayFS } from '../core/overlay-fs.js';
+import { ServerProcess } from './server-process.js';
+
+const errorInfo = (error) => ({ code: error.code ?? 'EIO', message: error.message });
+
+/**
+ * 1つのタブの中でコンテナを動かす。画面には依存せず、複数のコンテナを持てる。
+ */
+export class ContainerHost {
+  #store;
+  #clientId;
+  #running = new Map();
+  #control = new BroadcastChannel('bc:control');
+
+  /** @param clientId Service Workerから見た、このタブのID */
+  constructor(store, clientId) {
+    this.#store = store;
+    this.#clientId = clientId;
+    navigator.serviceWorker.addEventListener('message', (event) => this.#onRequest(event));
+    navigator.serviceWorker.startMessages();
+    this.#control.onmessage = ({ data }) => {
+      if (data.type === 'stop') this.#running.get(data.id)?.stop();
+    };
+  }
+
+  /** @param onStop 停止の後始末が終わったときに呼ばれる */
+  async start(id, { onStop } = {}) {
+    const releaseRun = await acquireRun(id);
+    if (!releaseRun) throw new ContainerError('ERUNNING', 'このコンテナは別のタブで実行中です');
+    let releaseAlive;
+    try {
+      const info = await this.#store.getContainer(id);
+      if (!info) throw new ContainerError('ENOCONTAINER', `コンテナがありません: ${id}`);
+      const log = (type, detail) => emit(type, { container: info.name, ...detail });
+      const fs = await OverlayFS.open({
+        store: this.#store, containerId: id, layerIds: info.layers, emit: log,
+      });
+      const container = new RunningContainer(info, fs, log, async () => {
+        this.#running.delete(id);
+        // 停止を待つ側がすぐ削除や再起動をできるよう、実行権を先に返す
+        await releaseRun();
+        await releaseAlive();
+        onStop?.();
+      });
+      this.#running.set(id, container);
+      releaseAlive = await acquire(aliveLock(id, this.#clientId));
+      log('container.start', { image: info.image });
+      container.startServers();
+      return container;
+    } catch (error) {
+      this.#running.delete(id);
+      await releaseRun();
+      await releaseAlive?.();
+      throw error;
+    }
+  }
+
+  async #onRequest({ data, ports: [port] }) {
+    if (!port) return;
+    const container = this.#running.get(data.id);
+    try {
+      if (!container) throw new ContainerError('not-running', 'コンテナは停止しています');
+      if (data.type === 'source') {
+        port.postMessage({ body: await container.fs.readFile(data.path) });
+      } else if (data.type === 'request') {
+        const reply = await container.handle(data.port, data.request);
+        port.postMessage(reply, reply.body ? [reply.body] : []);
+      }
+    } catch (error) {
+      port.postMessage({ error: errorInfo(error) });
+    }
+  }
+}
+
+class RunningContainer {
+  #log;
+  #cleanup;
+  #stopping;
+  #servers = new Map(); // ポート番号 → ServerProcess
+
+  constructor(info, fs, log, cleanup) {
+    this.info = info;
+    this.fs = fs;
+    this.#log = log;
+    this.#cleanup = cleanup;
+  }
+
+  startServers() {
+    for (const port of Object.keys(this.info.servers)) this.startServer(Number(port));
+  }
+
+  startServer(port) {
+    const entry = this.info.servers[port];
+    if (!entry) throw new ContainerError('EINVAL', `ポート${port}のサーバーは定義されていません`);
+    this.#servers.get(port)?.kill();
+    this.#servers.set(port, new ServerProcess({
+      container: this.info, port, entry, fs: this.fs, log: this.#log,
+    }));
+  }
+
+  killServer(port) { this.#servers.get(port)?.kill(); }
+
+  /** [{ port, entry, state }] */
+  servers() {
+    return [...this.#servers].map(([port, { entry, state }]) => ({ port, entry, state }));
+  }
+
+  async handle(port, request) {
+    const server = this.#servers.get(port);
+    if (!server) {
+      throw new ContainerError('connection-refused', `${this.info.name} のポート${port}は開いていません`);
+    }
+    return server.handle(request);
+  }
+
+  stop() {
+    return (this.#stopping ??= (async () => {
+      for (const server of this.#servers.values()) server.kill();
+      await this.fs.flush();
+      this.#log('container.stop');
+      await this.#cleanup();
+    })());
+  }
+}

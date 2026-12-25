@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>ユーザー一覧</title>
+<style>body { font: 16px/1.6 system-ui, sans-serif; margin: 1rem; } #error { color: #b3261e; }</style>
+<h1>ユーザー一覧</h1>
+<p>この画面は web:8080 が返し、データは api:3000 から取っています。</p>
+<form><input name="name" aria-label="名前" placeholder="名前" required> <button>追加</button></form>
+<p id="error" role="alert"></p>
+<ul></ul>
+<script type="module">
+  const API = '/@api/3000/users';
+  const error = document.querySelector('#error');
+
+  async function call(init) {
+    const response = await fetch(API, init);
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  }
+  async function refresh() {
+    const users = await call();
+    document.querySelector('ul').replaceChildren(...users.map(({ name }) => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+  }
+  const attempt = async (action) => {
+    error.textContent = '';
+    await action().catch((e) => { error.textContent = e.message; });
+  };
+  document.querySelector('form').onsubmit = (event) => {
+    event.preventDefault();
+    const form = event.target;
+    attempt(async () => {
+      await call({ method: 'POST', body: JSON.stringify({ name: form.elements.namedItem('name').value }) });
+      form.reset();
+      await refresh();
+    });
+  };
+  attempt(refresh);
+</script>
+</html>

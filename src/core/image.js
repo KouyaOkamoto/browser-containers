@@ -1,0 +1,78 @@
+import { ContainerError } from './errors.js';
+import { normalizePath, parentOf } from './overlay-fs.js';
+
+async function sha256(data) {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * [{ entry: { path, type, opaque?, mtime }, body? }] をレイヤーとして保存し、IDを返す。
+ * IDは内容から決まる（更新日時は含めない）ので、同じ内容なら同じレイヤーになる。
+ */
+async function saveLayer(store, items) {
+  const blobs = new Map();
+  const entries = [];
+  for (const { entry, body } of items) {
+    const saved = { path: entry.path, type: entry.type, mtime: entry.mtime };
+    if (entry.type === 'file') {
+      saved.hash = await sha256(body);
+      saved.size = body.length;
+      blobs.set(saved.hash, body);
+    }
+    if (entry.opaque) saved.opaque = true;
+    entries.push(saved);
+  }
+  entries.sort((a, b) => (a.path < b.path ? -1 : 1));
+  const id = await sha256(JSON.stringify(
+    entries.map((e) => [e.path, e.type, e.hash ?? null, e.opaque ?? false]),
+  ));
+  await store.putLayer({ id, entries }, blobs);
+  return id;
+}
+
+async function saveImage(store, ref, layers, servers) {
+  const image = { ref, id: await sha256(JSON.stringify([layers, servers])), layers, servers };
+  await store.putImage(image);
+  return image;
+}
+
+async function loadFile(source) {
+  if (typeof source === 'string') return new TextEncoder().encode(source);
+  if (source instanceof Uint8Array) return source;
+  if (source instanceof URL) {
+    const response = await fetch(source);
+    if (!response.ok) throw new ContainerError('EIO', `読み込めません（${response.status}）: ${source}`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  throw new ContainerError('EINVAL', 'ファイルの中身は文字列、Uint8Array、URLのどれかです');
+}
+
+/**
+ * イメージ定義から1枚のレイヤーを作り、`from` のイメージに重ねる。
+ *   { ref, from?, files: { '/path': 文字列 | Uint8Array | URL }, servers?: { 3000: '/app/server.js' } }
+ */
+export async function buildImage(store, { ref, from, files = {}, servers = {} }) {
+  const base = from ? await store.getImage(from) : { layers: [], servers: {} };
+  if (!base) throw new ContainerError('ENOIMAGE', `イメージがありません: ${from}`);
+  const items = new Map();
+  const mtime = Date.now();
+  for (const [name, source] of Object.entries(files)) {
+    const path = normalizePath(name);
+    for (let dir = parentOf(path); dir !== '/'; dir = parentOf(dir)) {
+      items.set(dir, { entry: { path: dir, type: 'dir', mtime } });
+    }
+    items.set(path, { entry: { path, type: 'file', mtime }, body: await loadFile(source) });
+  }
+  const layer = await saveLayer(store, [...items.values()]);
+  return saveImage(store, ref, [...base.layers, layer], { ...base.servers, ...servers });
+}
+
+/** 書き込み層を新しいレイヤーとして固め、イメージにする。本体のハッシュ化はここで初めて行う。 */
+export async function commitContainer(store, container, ref) {
+  const snapshot = await store.snapshotUpper(container.id);
+  const layers = [...container.layers];
+  if (snapshot.length) layers.push(await saveLayer(store, snapshot));
+  return saveImage(store, ref, layers, container.servers);
+}
