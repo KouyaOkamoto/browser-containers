@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>コンテナ</title>
+  <link rel="stylesheet" href="src/ui/style.css">
+  <script type="module" src="src/ui/container.js"></script>
+</head>
+<body>
+  <main>
+    <h1 id="name">コンテナ</h1>
+    <p>状態: <strong id="state" data-state="starting">起動中</strong>
+      <button id="stop" hidden>stop</button> <button id="start" hidden>start</button></p>
+    <p id="message" role="alert"></p>
+    <section>
+      <h2>サーバー</h2>
+      <table>
+        <thead><tr><th>ポート</th><th>ファイル</th><th>状態</th><th>操作</th></tr></thead>
+        <tbody id="servers"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>ファイル</h2>
+      <table>
+        <thead><tr><th>パス</th><th>サイズ</th><th>どの層にあるか</th></tr></thead>
+        <tbody id="files"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>このコンテナのイベント</h2>
+      <ol id="log"></ol>
+    </section>
+  </main>
+</body>
+</html>
