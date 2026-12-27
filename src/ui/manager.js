@@ -1,26 +1,18 @@
-import { definitions } from '../../images/index.js';
 import { onEvent } from '../core/events.js';
-import { waitForExit } from '../core/locks.js';
-import { IdbStore } from '../core/store-idb.js';
-import { Engine } from '../engine.js';
-import { appUrl, connectServiceWorker } from '../runtime/service-worker-client.js';
+import { appUrl } from '../runtime/service-worker-client.js';
+import { bootstrap } from './bootstrap.js';
 import { $, appendLog, attempt, button, coalesce, el, row, status } from './dom.js';
+import { exitWatcher } from './exit-watcher.js';
 
 let engine;
-const watching = new Set();
 
 // noopenerで開くと別プロセスになりやすく、コンテナが暴走してもこの画面は固まりにくい
 const openTab = (id) => window.open(appUrl(`container.html?id=${id}`), '_blank', 'noopener');
 
-function watch({ name, lockName }) {
-  if (watching.has(lockName)) return;
-  watching.add(lockName);
-  waitForExit(lockName).then(() => {
-    watching.delete(lockName);
-    appendLog({ time: Date.now(), type: 'container.exit', container: name });
-    refresh();
-  });
-}
+const watch = exitWatcher(({ name }) => {
+  appendLog({ time: Date.now(), type: 'container.exit', container: name });
+  refresh();
+});
 
 const refresh = coalesce(async () => {
   const [containers, images] = await Promise.all([engine.ps(), engine.images()]);
@@ -50,14 +42,12 @@ const refresh = coalesce(async () => {
 });
 
 await attempt(async () => {
-  await connectServiceWorker();
-  engine = new Engine(await IdbStore.open());
+  ({ engine } = await bootstrap());
   navigator.storage.persist?.(); // 許可されなくても動作には影響しない
   onEvent((event) => {
     appendLog(event);
     if (/^(container|image)\./.test(event.type)) attempt(refresh);
   });
-  for (const definition of definitions) await engine.build(definition);
   await refresh();
 
   const form = $('#run');

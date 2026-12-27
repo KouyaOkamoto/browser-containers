@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
   const server = SERVER.exec(path);
   if (server) {
     const [, name, port, rest = '/'] = server;
-    event.respondWith(forward(event.request, name, Number(port), rest + url.search));
+    event.respondWith(forward(event, name, Number(port), rest + url.search));
   }
 });
 
@@ -60,8 +60,26 @@ function ask(client, message, transfer = []) {
   });
 }
 
-async function forward(request, name, port, path) {
-  const target = { container: name, port, method: request.method, path };
+/** 送信元。コンテナのサーバーなら「web:8080」、ページや管理画面なら「browser」。 */
+async function describeSender(clientId) {
+  // ページを開く通信では clientId が空文字になる
+  const client = clientId ? await self.clients.get(clientId) : undefined;
+  if (!client) return 'browser';
+  const url = new URL(client.url);
+  if (!url.pathname.endsWith('/server-worker.js') || !url.searchParams.has('container')) return 'browser';
+  return `${url.searchParams.get('container')}:${url.searchParams.get('port')}`;
+}
+
+async function forward({ request, clientId }, name, port, path) {
+  // id で、同時に流れるリクエストとレスポンスの対応を取れる
+  const target = {
+    id: crypto.randomUUID(),
+    from: await describeSender(clientId),
+    container: name,
+    port,
+    method: request.method,
+    path,
+  };
   const started = performance.now();
   emit('net.request', target);
   const response = await dispatch(request, name, port, path).catch((error) => (

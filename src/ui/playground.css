@@ -1,0 +1,53 @@
+:root {
+  --blue: light-dark(#1f5fbf, #8ab4f8);
+  --surface: light-dark(#f5f6f8, #23262b);
+  --page: light-dark(#fff, #121212);
+}
+main { max-width: 76rem; }
+.columns { display: grid; grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr); gap: 0 2rem; }
+@media (max-width: 52rem) { .columns { grid-template-columns: minmax(0, 1fr); } }
+h3 { font-size: .9rem; margin: 0 0 .3rem; }
+
+/* 右の図を下まで見ても、実験のボタンに手が届くようにする */
+@media (min-width: 52.01rem) and (min-height: 50rem) { .controls { position: sticky; top: 0; align-self: start; } }
+#experiments { padding-left: 1.4rem; }
+#experiments li { margin-bottom: .6rem; }
+#experiments p { margin: .2rem 0 0; font-size: .87rem; }
+
+#flow svg { width: 100%; min-width: 34rem; display: block; }
+#flow text { text-anchor: middle; fill: currentColor; }
+.flow-line { stroke: var(--line); stroke-width: 2; }
+.flow-node rect { fill: var(--surface); stroke: #8888; }
+.flow-node.active rect { stroke: var(--blue); stroke-width: 2.5; }
+.flow-node.stopped rect { stroke-dasharray: 5 4; fill: var(--page); }
+.flow-node.stopped text { opacity: .55; }
+.flow-title { font-weight: 600; font-size: 15px; }
+.flow-note { font-size: 12px; }
+.flow-token rect { fill: var(--blue); }
+.flow-token.ok rect { fill: var(--ok); }
+.flow-token.failed rect { fill: var(--bad); }
+#flow .flow-token text { fill: var(--page); font-weight: 600; font-size: 13px; }
+
+#steps { list-style: none; margin: .5rem 0 0; padding: .5rem; height: 7rem; overflow-y: auto;
+  border: 1px solid var(--line); font: 13px/1.7 ui-monospace, monospace; }
+#steps .ok { color: var(--ok); }
+#steps .failed { color: var(--bad); }
+iframe { box-sizing: border-box; width: 100%; height: 19rem; border: 1px solid var(--line); background: #fff; color-scheme: light; }
+
+#containers p { margin: .3rem 0; }
+
+#layers { display: grid; grid-template-columns: repeat(var(--columns, 2), minmax(13rem, 1fr)); gap: .6rem; }
+.layer-column { display: flex; flex-direction: column; gap: .6rem; }
+.layer { padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.layer.upper { flex: 1; border: 2px dashed var(--blue); background: none; }
+.layer.shared { grid-column: 1 / -1; }
+.layer ul { list-style: none; margin: 0; padding: 0; }
+.layer p { margin: 0; font-size: .87rem; }
+.layer button { border: 0; padding: 0; background: none; color: var(--blue); cursor: pointer; text-decoration: underline; }
+.layer li > :first-child { font: 13px/1.8 ui-monospace, monospace; }
+.layer .marker > span, .layer .overridden > button, .layer .deleted > button { text-decoration: line-through; }
+.layer .changed { animation: flash 2.5s ease-out; }
+@keyframes flash { from { background: light-dark(#ffe28a, #6b5500); } }
+@media (prefers-reduced-motion: reduce) { .layer .changed { animation: none; outline: 2px solid var(--blue); } }
+#file { margin-top: 1rem; }
+details { margin-top: 1.5rem; }

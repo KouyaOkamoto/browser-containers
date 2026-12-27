@@ -17,6 +17,7 @@ export const motdRoutes = {
     return new Response(null, { status: 204 });
   },
   'DELETE /motd': async (request, { fs }) => {
+    if (!await fs.exists('/etc/motd')) return new Response('Not Found\n', { status: 404 });
     await fs.rm('/etc/motd');
     return new Response(null, { status: 204 });
   },

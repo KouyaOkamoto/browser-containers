@@ -27,7 +27,10 @@ export class ServerProcess {
     this.#log = log;
     // 起動の成否を問わず「決着」で解決する。成否は state で見る
     this.#ready = new Promise((resolve) => { this.#settleReady = resolve; });
-    this.#worker = new Worker(new URL('./server-worker.js', import.meta.url), {
+    // Service Workerが送信元のコンテナを見分けられるよう、URLに名前を付ける
+    const workerUrl = new URL('./server-worker.js', import.meta.url);
+    workerUrl.search = new URLSearchParams({ container: container.name, port });
+    this.#worker = new Worker(workerUrl, {
       type: 'module', name: `${container.name}:${port}`,
     });
     this.#worker.onmessage = ({ data }) => this.#onMessage(data);

@@ -20,6 +20,10 @@ npm start        # http://localhost:8000/ を開く
 
 `api` と `web` を順に `run` し、`web` のタブでポート `8080` のリンクを開くと、`api` のデータを使う画面が出ます。
 
+### 教材ページ
+
+`http://localhost:8000/playground.html` では、`web` と `api` を1つのタブの中で動かし、通信の流れとレイヤーの変化を図で見られます。左の「実験」を上から順に試してください。
+
 ## サーバーの書き方
 
 ```js
@@ -49,7 +53,7 @@ npm test
 | `src/core/` | レイヤー型ファイルシステム、保存層、イメージ、ロック、イベント |
 | `src/runtime/` | タブの中でコンテナとサーバーを動かす部分（画面に依存しない） |
 | `src/engine.js` | create / ps / stop / rm / commit |
-| `src/ui/` | 管理画面とコンテナのタブ |
+| `src/ui/` | 管理画面、コンテナのタブ、教材ページ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
 
 設計メモから変えた点と、確認したブラウザの挙動は [docs/prototype-notes.md](docs/prototype-notes.md) にあります。
