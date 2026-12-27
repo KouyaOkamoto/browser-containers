@@ -11,7 +11,7 @@
 <body>
   <main>
     <h1>1画面で見るコンテナ</h1>
-    <p>このタブの中で <code>web</code> と <code>api</code> の2つのコンテナを動かします。<a href="./">管理画面へ</a></p>
+    <p><code>web</code> と <code>api</code> の2つのコンテナを使って、通信とレイヤーの動きを見ます。どちらもこのタブの中で起動しますが、別のタブですでに動いていれば、それを表示します。<a href="./">管理画面へ</a></p>
     <p id="message" role="alert"></p>
     <div class="columns">
       <div class="controls">
@@ -60,5 +60,13 @@
       <ol id="log"></ol>
     </details>
   </main>
+  <details id="terminal">
+    <summary>ターミナル</summary>
+    <div id="terminal-output" role="log" aria-label="実行結果" tabindex="0"><div class="result">help と打つと、使えるコマンドを見られます。</div></div>
+    <form id="terminal-form">
+      <label for="command">$</label>
+      <input id="command" name="command" aria-label="コマンド" placeholder="ps -a" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </form>
+  </details>
 </body>
 </html>

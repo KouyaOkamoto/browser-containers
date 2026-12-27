@@ -24,6 +24,8 @@ npm start        # http://localhost:8000/ を開く
 
 `http://localhost:8000/playground.html` では、`web` と `api` を1つのタブの中で動かし、通信の流れとレイヤーの変化を図で見られます。左の「実験」を上から順に試してください。
 
+画面下の「ターミナル」では、`ps` `run` `exec` `commit` `curl` などのdocker風のコマンドを打てます。結果はすぐ図に反映されます。一覧は `help` で見られます。
+
 ## サーバーの書き方
 
 ```js
@@ -53,6 +55,7 @@ npm test
 | `src/core/` | レイヤー型ファイルシステム、保存層、イメージ、ロック、イベント |
 | `src/runtime/` | タブの中でコンテナとサーバーを動かす部分（画面に依存しない） |
 | `src/engine.js` | create / ps / stop / rm / commit |
+| `src/shell.js` | docker風のコマンドの解釈（画面に依存しない） |
 | `src/ui/` | 管理画面、コンテナのタブ、教材ページ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
 

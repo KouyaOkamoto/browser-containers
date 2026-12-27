@@ -1,4 +1,6 @@
 // サーバー用Workerの入口。コンテナ内のモジュールを読み込み、fetch(request, ctx) を呼ぶ。
+import { FS_METHODS } from '../core/fs-protocol.js';
+
 let nextId = 0;
 const pendingFs = new Map();
 let handler;
@@ -11,11 +13,10 @@ const callFs = (method) => (...args) => new Promise((resolve, reject) => {
 });
 
 function createContext({ container, port }) {
-  const methods = ['readFile', 'writeFile', 'appendFile', 'mkdir', 'rm', 'readdir', 'stat', 'exists'];
   return Object.freeze({
     container,
     port,
-    fs: Object.freeze(Object.fromEntries(methods.map((name) => [name, callFs(name)]))),
+    fs: Object.freeze(Object.fromEntries(FS_METHODS.map((name) => [name, callFs(name)]))),
     log: (...args) => postMessage({
       type: 'log',
       message: args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '),

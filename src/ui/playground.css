@@ -9,9 +9,10 @@ main { max-width: 76rem; }
 h3 { font-size: .9rem; margin: 0 0 .3rem; }
 
 /* 右の図を下まで見ても、実験のボタンに手が届くようにする */
-@media (min-width: 52.01rem) and (min-height: 50rem) { .controls { position: sticky; top: 0; align-self: start; } }
+@media (min-width: 52.01rem) and (min-height: 75rem) { .controls { position: sticky; top: 0; align-self: start; } }
 #experiments { padding-left: 1.4rem; }
 #experiments li { margin-bottom: .6rem; }
+#experiments code { display: block; margin-top: .3rem; font-size: .8rem; overflow-wrap: anywhere; }
 #experiments p { margin: .2rem 0 0; font-size: .87rem; }
 
 #flow svg { width: 100%; min-width: 34rem; display: block; }
@@ -50,4 +51,13 @@ iframe { box-sizing: border-box; width: 100%; height: 19rem; border: 1px solid v
 @keyframes flash { from { background: light-dark(#ffe28a, #6b5500); } }
 @media (prefers-reduced-motion: reduce) { .layer .changed { animation: none; outline: 2px solid var(--blue); } }
 #file { margin-top: 1rem; }
-details { margin-top: 1.5rem; }
+main details { margin-top: 1.5rem; }
+
+/* どこまでスクロールしても打てるよう、画面の下に置く */
+#terminal { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid #8888; padding: 0 1rem; }
+#terminal summary { padding: .5rem 0; cursor: pointer; font-weight: 600; }
+#terminal-output { height: 13rem; overflow-y: auto; font: 13px/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#terminal-output .command { font-weight: 600; margin-top: .4rem; }
+#terminal-output .error { color: var(--bad); }
+#terminal-form { flex-wrap: nowrap; padding: .4rem 0 .7rem; font-family: ui-monospace, monospace; }
+#terminal-form input { flex: 1; min-width: 0; font-family: inherit; }

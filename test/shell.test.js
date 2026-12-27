@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { ContainerError } from '../src/core/errors.js';
+import { buildImage } from '../src/core/image.js';
+import { OverlayFS } from '../src/core/overlay-fs.js';
+import { MemoryStore } from '../src/core/store-memory.js';
+import { Shell, tokenize } from '../src/shell.js';
+
+let shell, containers, requests;
+
+// ファイルシステムは本物、コンテナの管理と通信は記録だけの代役を使う
+beforeEach(async () => {
+  const store = new MemoryStore();
+  const { layers } = await buildImage(store, { ref: 'api', files: { '/etc/motd': 'hello\n' } });
+  const open = (id) => OverlayFS.open({ store, containerId: id, layerIds: layers });
+  containers = [{ id: 'abc123', name: 'api', image: 'api', servers: { 3000: '/x' }, running: true, fs: await open('a') }];
+  requests = [];
+  const byId = (id) => containers.find((c) => c.id === id);
+  shell = new Shell({
+    engine: {
+      ps: async () => [...containers],
+      images: async () => [{ ref: 'api', id: 'f'.repeat(64), layers }],
+      create: async ({ name, image }) => {
+        const container = { id: `new${containers.length}`, name, image, servers: {}, running: false };
+        containers.push(container);
+        return container;
+      },
+      stop: async (id) => { byId(id).running = false; },
+      rm: async (id) => {
+        if (byId(id).running) throw new ContainerError('EBUSY', '実行中');
+        containers = containers.filter((c) => c.id !== id);
+      },
+      commit: async () => ({ id: 'e'.repeat(64) }),
+      fs: (id, method, ...args) => byId(id).fs[method](...args),
+    },
+    start: async (id) => { byId(id).running = true; },
+    fetch: async (url, init) => { requests.push([url, init.method, init.body]); return new Response('body', { status: 201 }); },
+  });
+});
+
+const ok = async (line) => {
+  const { ok: success, output } = await shell.run(line);
+  assert.ok(success, `${line} → ${output}`);
+  return output;
+};
+const fails = async (line, pattern) => {
+  const { ok: success, output } = await shell.run(line);
+  assert.equal(success, false, `${line} は失敗するはず`);
+  assert.match(output, pattern);
+};
+
+test('引用符と記号を区別して分ける', () => {
+  assert.deepEqual(tokenize(`curl -d '{"a": 1}' x`), ['curl', '-d', '{"a": 1}', 'x']);
+  assert.deepEqual(tokenize('sh -c "echo \\"a\\" > /b"'), ['sh', '-c', 'echo "a" > /b']);
+  assert.deepEqual(tokenize('echo a>>b'), ['echo', 'a', { op: '>>' }, 'b']);
+  assert.deepEqual(tokenize('a"b c"d ""'), ['ab cd', '']);
+  assert.throws(() => tokenize('echo "a'), { code: 'ESYNTAX' });
+});
+
+test('ps、run、stop、start、rm', async () => {
+  assert.match(await ok('docker ps'), /abc123\s+api\s+Up\s+3000\s+api/);
+  assert.match(await ok('run -d api'), /api-2/);
+  await ok('run --name=x api');
+  assert.deepEqual(containers.map((c) => c.name), ['api', 'api-2', 'x']);
+  await ok('stop api abc');
+  assert.doesNotMatch(await ok('ps'), /abc123/);
+  assert.match(await ok('ps -a'), /abc123\s+api\s+Exited/);
+  await ok('start api');
+  await fails('rm api', /EBUSY/);
+  await ok('rm -f api x');
+  assert.deepEqual(containers.map((c) => c.name), ['api-2']);
+  await fails('stop none', /コンテナがありません/);
+  await fails('stop', /使い方/);
+});
+
+test('execでファイルを操作する', async () => {
+  assert.equal(await ok('exec api ls'), 'etc');
+  assert.equal(await ok('exec api cat etc/motd'), 'hello\n');
+  await ok('exec api sh -c "echo a  b > /etc/motd"');
+  await ok('exec api sh -c \'echo "c  d" >> /etc/motd\'');
+  assert.equal(await ok('exec api cat /etc/motd'), 'a b\nc  d\n');
+  await ok('exec api mkdir -p /x/y');
+  await fails('exec api rm /x', /ENOTEMPTY/);
+  await ok('exec api rm -rf /x /none');
+  await fails('exec api ls /x', /ENOENT/);
+  await fails('exec api vim', /vim はありません/);
+});
+
+test('curlのURLとオプションを変換する', async () => {
+  assert.equal(await ok('curl http://api:3000/users?a=1'), 'body');
+  assert.equal(await ok(`curl api -d '{"n":1}' -i`), 'HTTP 201\nbody');
+  await ok('curl -X put /@api/3000/motd');
+  assert.deepEqual(requests, [
+    ['/@api/3000/users?a=1', 'GET', undefined], ['/@api/80/', 'POST', '{"n":1}'], ['/@api/3000/motd', 'PUT', undefined],
+  ]);
+  await fails('curl http://localhost:3000/', /コンテナの名前/);
+  await fails('curl https://example.com/', /形だけ/);
+});
+
+test('Dockerとの違いは、理由を添えて断る', async () => {
+  await fails('exec api echo a > /etc/motd', /sh -c/);
+  await fails('exec -it api sh', /対話モード/);
+  await fails('run -p 80:80 api', /要りません/);
+  await fails('pull nginx', /レジストリ/);
+  await fails('ls /', /exec api ls/);
+  await fails('constructor', /コマンドがありません/);
+  await fails('ps | grep api', /対応していません/);
+});
