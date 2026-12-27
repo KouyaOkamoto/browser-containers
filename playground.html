@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>1画面で見るコンテナ</title>
+  <link rel="stylesheet" href="src/ui/style.css">
+  <link rel="stylesheet" href="src/ui/playground.css">
+  <script type="module" src="src/ui/playground.js"></script>
+</head>
+<body>
+  <main>
+    <h1>1画面で見るコンテナ</h1>
+    <p>このタブの中で <code>web</code> と <code>api</code> の2つのコンテナを動かします。<a href="./">管理画面へ</a></p>
+    <p id="message" role="alert"></p>
+    <div class="columns">
+      <div class="controls">
+        <section>
+          <h2>実験</h2>
+          <ol id="experiments"></ol>
+          <pre id="response" aria-label="応答"></pre>
+        </section>
+        <section>
+          <h2>コンテナ</h2>
+          <div id="containers"></div>
+        </section>
+      </div>
+      <div>
+        <section>
+          <h2>通信</h2>
+          <div id="flow"></div>
+          <ol id="steps" aria-label="通信の履歴（新しい順）"></ol>
+        </section>
+        <section>
+          <h2>レイヤー</h2>
+          <p>上の層ほど優先されます。ファイル名を押すと中身を見られます。</p>
+          <div id="layers"></div>
+          <div id="file" hidden>
+            <h3 id="file-title"></h3>
+            <pre id="file-body"></pre>
+          </div>
+        </section>
+        <section id="screen" hidden>
+          <h2>web の画面</h2>
+          <iframe title="web:8080 が返した画面"></iframe>
+        </section>
+      </div>
+    </div>
+    <details>
+      <summary>本物のDockerとの違い</summary>
+      <ul>
+        <li>コンテナの間に、セキュリティ上の隔離はありません。</li>
+        <li>CPUやメモリの使用量は制限できません。</li>
+        <li>中で動くのはLinuxのプロセスではなく、JavaScriptのサーバー（Web Worker）です。</li>
+        <li>通信はTCPではなく、Service Workerが <code>fetch</code> を横取りして届けています。</li>
+      </ul>
+    </details>
+    <details>
+      <summary>すべてのイベント</summary>
+      <ol id="log"></ol>
+    </details>
+  </main>
+</body>
+</html>

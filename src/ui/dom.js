@@ -29,7 +29,7 @@ export const button = (label, action) => el('button', { type: 'button', onclick:
 
 const LOG_LIMIT = 200;
 
-export function appendLog({ time, type, container, ...detail }) {
+export function appendLog({ time, type, container, id, ...detail }) {
   const log = $('#log');
   const details = Object.entries(detail)
     .filter(([, value]) => value !== undefined)
