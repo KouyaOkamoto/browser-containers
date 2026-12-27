@@ -1,10 +1,11 @@
 import { ContainerError } from './core/errors.js';
 import { emit } from './core/events.js';
+import { unwrap } from './core/fs-protocol.js';
 import { buildImage, commitContainer } from './core/image.js';
 import { acquireRun, listAlive, waitForExit } from './core/locks.js';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]*$/;
-const STOP_TIMEOUT = 5000;
+const REPLY_TIMEOUT = 5000;
 
 /** dockerコマンドに当たる操作。画面には依存しない。 */
 export class Engine {
@@ -61,10 +62,34 @@ export class Engine {
     if (!alive) return;
     this.#control.postMessage({ type: 'stop', id });
     try {
-      await waitForExit(alive.lockName, AbortSignal.timeout(STOP_TIMEOUT));
+      await waitForExit(alive.lockName, AbortSignal.timeout(REPLY_TIMEOUT));
     } catch {
       throw new ContainerError('ETIMEDOUT', `${name} が応答しません。タブを直接閉じてください`);
     }
+  }
+
+  /** 実行中のコンテナのファイルを操作する。別のタブで動いていてもよい。 */
+  async fs(id, method, ...args) {
+    const { name } = await this.#get(id);
+    if (!(await listAlive()).has(id)) {
+      throw new ContainerError('ENOTRUNNING', `コンテナが実行中ではありません: ${name}`);
+    }
+    const requestId = crypto.randomUUID();
+    const result = await new Promise((resolve, reject) => {
+      const finish = (settle, value) => {
+        clearTimeout(timer);
+        this.#control.removeEventListener('message', onMessage);
+        settle(value);
+      };
+      const onMessage = ({ data }) => {
+        if (data.type === 'fs-result' && data.requestId === requestId) finish(resolve, data);
+      };
+      const timer = setTimeout(() => finish(reject,
+        new ContainerError('ETIMEDOUT', `${name} が応答しません`)), REPLY_TIMEOUT);
+      this.#control.addEventListener('message', onMessage);
+      this.#control.postMessage({ type: 'fs', id, requestId, method, args });
+    });
+    return unwrap(result);
   }
 
   async rm(id) {

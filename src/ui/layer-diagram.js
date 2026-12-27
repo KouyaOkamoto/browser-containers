@@ -15,6 +15,10 @@ export class LayerDiagram {
 
   /** @param changed 直前に変わった場所 { container, path }（強調表示する） */
   async render(containers, changed) {
+    if (!containers.length) {
+      this.#root.replaceChildren();
+      return;
+    }
     const stacks = await Promise.all(containers.map(async (container) => {
       const layers = await Promise.all(container.layers.map((id) => this.#store.getLayer(id)));
       const upper = await this.#store.listUpper(container.id);
@@ -28,12 +32,12 @@ export class LayerDiagram {
 
     this.#root.style.setProperty('--columns', containers.length);
     this.#root.replaceChildren(
-      ...stacks.map((stack) => this.#column(stack, shared, changed)),
+      ...stacks.map((stack) => this.#column(stack, containers, shared, changed)),
       ...Array.from({ length: shared }, (_, i) => this.#shared(stacks, shared - 1 - i)),
     );
   }
 
-  #column({ container, views }, shared, changed) {
+  #column({ container, views }, containers, shared, changed) {
     const column = el('div', { className: 'layer-column' });
     column.dataset.container = container.name;
     const changedPath = changed?.container === container.name ? changed.path : undefined;
@@ -41,7 +45,13 @@ export class LayerDiagram {
       this.#file(entry, container, entry.path === changedPath)
     )), 'まだ何も書かれていません'));
     for (let i = container.layers.length - 1; i >= shared; i--) {
-      column.append(this.#box(`${container.name} だけのレイヤー（${container.layers[i].slice(0, 8)}）`, 'image',
+      const id = container.layers[i];
+      // 全員ではなく、一部のコンテナとだけ共有していることもある
+      const sharers = containers.filter((c) => c !== container && c.layers.includes(id)).map((c) => c.name);
+      const owner = sharers.length
+        ? `${container.name} のレイヤー ― ${sharers.join('、')} と共有`
+        : `${container.name} だけのレイヤー`;
+      column.append(this.#box(`${owner}（${id.slice(0, 8)}）`, 'image',
         views[i].map((entry) => this.#file(entry, container))));
     }
     return column;
@@ -49,7 +59,7 @@ export class LayerDiagram {
 
   #shared(stacks, index) {
     const id = stacks[0].container.layers[index];
-    const box = this.#box(`共有レイヤー（${id.slice(0, 8)}）― 読み取り専用`, 'shared',
+    const box = this.#box(`共有レイヤー（${id.slice(0, 8)}）― 全コンテナで共有、読み取り専用`, 'shared',
       stacks[0].views[index].map((entry, i) => {
         const hidden = stacks
           .map(({ container, views }) => ({ name: container.name, status: views[index][i].status }))

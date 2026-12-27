@@ -1,5 +1,6 @@
 import { ContainerError } from '../core/errors.js';
 import { emit } from '../core/events.js';
+import { callFs } from '../core/fs-protocol.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
 import { OverlayFS } from '../core/overlay-fs.js';
 import { ServerProcess } from './server-process.js';
@@ -21,9 +22,18 @@ export class ContainerHost {
     this.#clientId = clientId;
     navigator.serviceWorker.addEventListener('message', (event) => this.#onRequest(event));
     navigator.serviceWorker.startMessages();
-    this.#control.onmessage = ({ data }) => {
-      if (data.type === 'stop') this.#running.get(data.id)?.stop();
-    };
+    this.#control.onmessage = ({ data }) => this.#onControl(data);
+  }
+
+  /** Engineからの依頼。どのタブから来たかは問わない。 */
+  async #onControl({ type, id, requestId, method, args }) {
+    const container = this.#running.get(id);
+    if (!container) return;
+    if (type === 'stop') container.stop();
+    else if (type === 'fs') {
+      const result = await callFs(container.fs, method, args);
+      this.#control.postMessage({ type: 'fs-result', requestId, ...result });
+    }
   }
 
   /** @param onStop 停止の後始末が終わったときに呼ばれる */

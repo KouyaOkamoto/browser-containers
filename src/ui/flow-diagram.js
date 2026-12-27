@@ -6,8 +6,8 @@ const MAX_QUEUE = 40;
 const MAX_STEPS = 30;
 // Service Workerが自分で返すエラー。リクエストはコンテナまで届いていない
 const STOPPED_AT_GATEWAY = new Set(['not-running', 'name-not-found']);
-const GATEWAY = { id: 'gateway', x: 380, y: 130, title: 'Service Worker', note: '名前からタブを探して渡す' };
-const BROWSER = { id: 'browser', x: 100, y: 130, title: 'ブラウザの画面', note: 'リクエストを送る' };
+const GATEWAY = { id: 'gateway', x: 380, title: 'Service Worker', note: '名前からタブを探して渡す' };
+const BROWSER = { id: 'browser', x: 100, title: 'ブラウザの画面', note: 'リクエストを送る' };
 
 const svg = (tag, attributes = {}, ...children) => {
   const node = document.createElementNS(SVG, tag);
@@ -21,19 +21,40 @@ const svg = (tag, attributes = {}, ...children) => {
  * 実際の通信は数ミリ秒で終わるため、そのままでは目で追えない。
  */
 export class FlowDiagram {
+  #root;
+  #layout;
   #nodes = new Map();
   #token;
   #queue = [];
   #playing = false;
 
-  /** @param containers 右側に並べる [{ name, note }] */
-  constructor(root, containers) {
-    const gap = 260 / containers.length;
-    const boxes = [BROWSER, GATEWAY, ...containers.map(({ name, note }, i) => ({
+  constructor(root) {
+    this.#root = root;
+    this.#token = svg('g', { class: 'flow-token', visibility: 'hidden' },
+      svg('rect', { x: -34, y: -13, width: 68, height: 26, rx: 13 }), svg('text', { y: 5 }));
+  }
+
+  /** @param containers 右側に並べる [{ name, note, running }] */
+  setContainers(containers) {
+    const layout = JSON.stringify(containers.map(({ name, note }) => [name, note]));
+    if (layout !== this.#layout) {
+      this.#layout = layout;
+      this.#draw(containers);
+    }
+    for (const { name, running } of containers) {
+      this.#nodes.get(name).node.classList.toggle('stopped', !running);
+    }
+  }
+
+  #draw(containers) {
+    const height = Math.max(260, containers.length * 88);
+    const gap = height / containers.length;
+    this.#nodes.clear();
+    const boxes = [{ ...BROWSER, y: height / 2 }, { ...GATEWAY, y: height / 2 }, ...containers.map(({ name, note }, i) => ({
       id: name, x: 660, y: gap * (i + 0.5), title: name, note,
     }))];
-    const lines = boxes.filter((b) => b !== GATEWAY).map((b) => svg('line', {
-      x1: GATEWAY.x, y1: GATEWAY.y, x2: b.x, y2: b.y, class: 'flow-line',
+    const lines = boxes.filter((b) => b.id !== GATEWAY.id).map((b) => svg('line', {
+      x1: GATEWAY.x, y1: height / 2, x2: b.x, y2: b.y, class: 'flow-line',
     }));
     const groups = boxes.map((box) => {
       const node = svg('g', { class: 'flow-node', transform: `translate(${box.x} ${box.y})` },
@@ -43,15 +64,9 @@ export class FlowDiagram {
       this.#nodes.set(box.id, { ...box, node });
       return node;
     });
-    this.#token = svg('g', { class: 'flow-token', visibility: 'hidden' },
-      svg('rect', { x: -34, y: -13, width: 68, height: 26, rx: 13 }), svg('text', { y: 5 }));
-    root.append(svg('svg', {
-      viewBox: '0 0 760 260', role: 'img', 'aria-label': 'ブラウザとコンテナの間の通信。内容は下の一覧にも出ます',
+    this.#root.replaceChildren(svg('svg', {
+      viewBox: `0 0 760 ${height}`, role: 'img', 'aria-label': 'ブラウザとコンテナの間の通信。内容は下の一覧にも出ます',
     }, ...lines, ...groups, this.#token));
-  }
-
-  setRunning(name, running) {
-    this.#nodes.get(name)?.node.classList.toggle('stopped', !running);
   }
 
   push(event) {
@@ -110,6 +125,6 @@ export class FlowDiagram {
       duration: reduced ? 300 : HOP_MS, easing: 'ease-in-out', fill: 'forwards',
     });
     // 途中で裏に回ると完了が大きく遅れるため、時間でも打ち切る
-    await Promise.race([animation.finished, new Promise((r) => setTimeout(r, HOP_MS + 300))]);
+    await Promise.race([animation.finished.catch(() => {}), new Promise((r) => setTimeout(r, HOP_MS + 300))]);
   }
 }

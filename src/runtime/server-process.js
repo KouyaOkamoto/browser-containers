@@ -1,9 +1,6 @@
 import { ContainerError } from '../core/errors.js';
+import { callFs } from '../core/fs-protocol.js';
 import { appUrl } from './service-worker-client.js';
-
-const FS_METHODS = new Set([
-  'readFile', 'writeFile', 'appendFile', 'mkdir', 'rm', 'readdir', 'stat', 'exists',
-]);
 
 /** ポート1つを受け持つWorker。暴走しても kill() で止められる。 */
 export class ServerProcess {
@@ -62,14 +59,8 @@ export class ServerProcess {
       this.#pending.get(message.id)?.resolve(message.reply);
       this.#pending.delete(message.id);
     } else if (message.type === 'fs') {
-      const reply = { type: 'fs-result', id: message.id };
-      try {
-        if (!FS_METHODS.has(message.method)) throw new ContainerError('ENOSYS', message.method);
-        reply.value = await this.#fs[message.method](...message.args);
-      } catch (error) {
-        reply.error = { code: error.code ?? 'EIO', message: error.message };
-      }
-      this.#worker.postMessage(reply);
+      const result = await callFs(this.#fs, message.method, message.args);
+      this.#worker.postMessage({ type: 'fs-result', id: message.id, ...result });
     }
   }
 
