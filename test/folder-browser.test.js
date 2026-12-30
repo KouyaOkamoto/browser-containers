@@ -282,6 +282,7 @@ test('静的サイトでTSXが動き、CSSと画像も import できる', async 
     'src/main.tsx': 'import { App } from "./App";\nimport "./style.css";\ndocument.body.append(App({ text: "hi" }));',
     'src/App.tsx': 'import logo from "./logo.svg";\nexport const App = ({ text }: { text: string }) => <img alt={text} src={logo} />;',
     'src/style.css': 'img { width: 77px }',
+    'public/data.txt': 'from public',
     'src/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
     'package.json': '{"dependencies":{"react":"^19"}}',
   });
@@ -292,6 +293,8 @@ test('静的サイトでTSXが動き、CSSと画像も import できる', async 
   await site.locator('img[alt=hi]').waitFor();
   await site.locator('img').evaluate((img) => img.decode());
   assert.equal(await site.locator('img').evaluate((img) => getComputedStyle(img).width), '77px');
+  assert.equal(await get('/@my-app/8080/data.txt'), 'from public');
+  assert.equal(await get('/@my-app/8080/none.txt'), 'Not Found\n');
   await save({ 'src/App.tsx': 'export const App = <;' });
   await printed('src/App.tsx:1:', 'error');
 });
