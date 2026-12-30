@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>ブラウザコンテナ</title>
+  <link rel="stylesheet" href="src/ui/style.css">
+  <script type="module" src="src/ui/manager.js"></script>
+</head>
+<body>
+  <main>
+    <h1>ブラウザコンテナ</h1>
+    <p id="message" role="alert"></p>
+    <section>
+      <h2>コンテナ</h2>
+      <form id="run">
+        <label>イメージ <select name="image"></select></label>
+        <label>名前 <input name="name" required pattern="[a-z0-9][a-z0-9_.\-]*" size="12"></label>
+        <button>run</button>
+      </form>
+      <table>
+        <thead><tr><th>名前</th><th>イメージ</th><th>ポート</th><th>状態</th><th>操作</th></tr></thead>
+        <tbody id="containers"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>リクエストを送る</h2>
+      <form id="request">
+        <select name="method" aria-label="メソッド"><option>GET<option>POST<option>PUT<option>DELETE</select>
+        <input name="url" aria-label="URL" value="/@api/3000/users" size="28" required>
+        <input name="body" aria-label="本文" placeholder='{"name":"Alice"}' size="22">
+        <button>送信</button>
+      </form>
+      <pre id="response"></pre>
+    </section>
+    <section>
+      <h2>イベント</h2>
+      <ol id="log"></ol>
+    </section>
+  </main>
+</body>
+</html>

@@ -21,7 +21,7 @@ beforeEach(async () => {
   context = await browser.newContext(); // 保存領域もService Workerも毎回まっさら
   context.setDefaultTimeout(8000);
   manager = await context.newPage();
-  await manager.goto(origin);
+  await manager.goto(`${origin}/manager.html`);
   await manager.locator('html[data-ready=true]').waitFor();
 });
 afterEach(() => context.close());
