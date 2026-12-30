@@ -1,6 +1,7 @@
+import { compile, isModule, jsxSourceIn } from '../build/compile.js';
 import { ContainerError } from '../core/errors.js';
 import { parseCdnPath } from './cdn.js';
-import { packagesIn, parsePackage, relativePath, rewriteImports } from './specifiers.js';
+import { importsIn, parsePackage, relativePath, rewriteImports, scriptsIn } from './specifiers.js';
 
 export const MODULES = 'node_modules';
 /**
@@ -31,21 +32,30 @@ export const readIndex = async (project) => (
   await readJson(project, INDEX) ?? { packages: {}, imports: {}, files: {}, unusable: {} });
 
 /** ソースが実際に import している指定を集める。hono/cors のような指定は、使うものだけを取得するため。 */
-async function usedSpecifiers(project) {
+async function scanSources(project) {
   const used = new Set();
+  const broken = [];
+  const jsxImportSource = jsxSourceIn(await project.read('tsconfig.json'));
   for (const path of await project.list()) {
-    if (path.startsWith(`${MODULES}/`) || !/\.(m?js|html)$/.test(path)) continue;
-    for (const specifier of packagesIn(path, await project.read(path))) used.add(specifier);
+    if (path.startsWith(`${MODULES}/`) || !(isModule(path) || path.endsWith('.html'))) continue;
+    const text = await project.read(path);
+    try {
+      // 変換すると、型だけの import が消え、JSXに必要な import が増える
+      const sources = isModule(path) ? [await compile(path, text, { jsxImportSource })] : scriptsIn(text);
+      for (const specifier of sources.flatMap(importsIn)) if (parsePackage(specifier)) used.add(specifier);
+    } catch (error) {
+      broken.push(error.message);
+    }
   }
-  return used;
+  return { used, broken };
 }
 
 /**
  * dependencies に合わせて node_modules を整える。足りないものだけを取得する。
  * @param project ファイルの読み書き { list, read, write, remove }。パスはプロジェクトからの相対
  * @param required 取得できなければ全体を失敗にする名前。ほかは failed で返す
- * @returns {{ added: string[], failed: string[], missing: string[] }}
- *   missing は、import しているのに dependencies にない名前
+ * @returns {{ added: string[], failed: string[], missing: string[], broken: string[] }}
+ *   missing は、import しているのに dependencies にない名前。broken は、変換できなかったソースの理由
  */
 export async function syncPackages(project, { cdn, dependencies, required = new Set() }) {
   const previous = await readIndex(project);
@@ -68,7 +78,7 @@ export async function syncPackages(project, { cdn, dependencies, required = new 
     if (version) packages[name] = { range, version };
   }));
 
-  const used = await usedSpecifiers(project);
+  const { used, broken } = await scanSources(project);
   const missing = new Set();
   for (const specifier of used) {
     const { name } = parsePackage(specifier);
@@ -114,7 +124,7 @@ export async function syncPackages(project, { cdn, dependencies, required = new 
     .filter(([name, { version }]) => previous.packages[name]?.version !== version)
     .filter(([name]) => Object.keys(imports).some((specifier) => parsePackage(specifier).name === name))
     .map(([name, { version }]) => `${name}@${version}`);
-  return { added, failed, missing: [...missing] };
+  return { added, failed, missing: [...missing], broken };
 }
 
 /** 1つの指定と、それが必要とするファイルをすべて集める。取得済みのものは取りに行かない。 */

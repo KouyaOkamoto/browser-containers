@@ -7,16 +7,17 @@ export const APP_DIR = '/app';
 /**
  * フォルダーの中身から、どう動かすかを決める。
  *   container.json があれば、その servers（{ "3000": "server.js" }）と from に従う
- *   server.js があれば、3000番のサーバーとして動かす
+ *   server.js（.ts、.tsx など）があれば、3000番のサーバーとして動かす
  *   index.html があれば、静的サイトとして8080番で配信する
  * @param files Map(相対パス → File)
  */
 export async function readProject(files) {
   if (files.has(CONFIG)) return readConfig(files);
-  if (files.has('server.js')) return { from: 'base', servers: { 3000: `${APP_DIR}/server.js` } };
+  const server = ['js', 'mjs', 'ts', 'tsx', 'jsx'].map((extension) => `server.${extension}`).find((path) => files.has(path));
+  if (server) return { from: 'base', servers: { 3000: `${APP_DIR}/${server}` } };
   if (files.has('index.html')) return { from: 'static', servers: {} };
   throw new ContainerError('ENOENTRY',
-    `動かすものが見つかりません。フォルダーの直下に server.js、index.html、${CONFIG} のどれかを置いてください`);
+    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、index.html、${CONFIG} のどれかを置いてください`);
 }
 
 async function readConfig(files) {

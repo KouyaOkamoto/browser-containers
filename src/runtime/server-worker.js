@@ -37,6 +37,8 @@ function createContext({ container, port }) {
     port,
     fs: Object.freeze(Object.fromEntries(FS_METHODS.map((name) => [name, callFs(name)]))),
     log,
+    // 付属の静的サーバー用。TypeScriptやJSXを変換して読む
+    loadPageModule: callFs('loadPageModule'),
   });
 }
 

@@ -41,7 +41,7 @@ api2:/$ curl http://localhost:3000/motd
 | フォルダーの直下にあるもの | 動き方 |
 |---|---|
 | `container.json` | 書かれたとおりに動かす |
-| `server.js` | 3000番のサーバーとして動かす |
+| `server.js`、`server.ts`、`server.tsx` など | 3000番のサーバーとして動かす |
 | `index.html` | 静的サイトとして8080番で配信する |
 
 ```json
@@ -61,7 +61,16 @@ api2:/$ curl http://localhost:3000/motd
 - [jsDelivr](https://www.jsdelivr.com/) がブラウザ向けに変換したものを取得します。入れるときだけ通信し、その後はオフラインでも動きます。
 - `express` のように、Node.jsの機能（`node:net` など）を使うものは動きません。
 - `npm run` などのスクリプト、`devDependencies`、`package-lock.json` には対応していません。バージョンを固定するには、`"4.13.28"` のように書いてください。
-- JSXとTypeScriptは変換しません。
+
+### TypeScriptとJSXを使う
+
+`.ts`、`.tsx`、`.jsx` は、そのまま動きます。手元での変換は要りません。静的サイトの `index.html` からも、`<script type="module" src="/src/main.tsx">` のように読み込めます。
+
+- 型の誤りは調べません。エディターの表示か `tsc --noEmit` で確認してください。文法の誤りは、行番号付きで表示されます。
+- `import './App'` のように、拡張子を省けます。
+- 静的サイトのコードでは、CSSと画像も `import` できます。CSS Modulesには対応していません。
+- JSXは、指定がなければReactのものとして変換します。変えるには、`tsconfig.json` の `jsxImportSource` に `hono/jsx` や `preact` などを書きます。
+- `namespace`、デコレーター、`tsconfig.json` の `paths`、`import.meta.env` には対応していません。
 
 ## コンテナを別々のタブで動かす
 
@@ -98,8 +107,9 @@ npm test
 | `src/engine.js` | create / ps / stop / rm / commit |
 | `src/shell/` | ターミナルのコマンドの解釈。コンテナの外用と中用がある（画面に依存しない） |
 | `src/folder/` | 手元のフォルダーの読み込みと監視 |
+| `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |
-| `vendor/` | 同梱している外部のコード（es-module-lexer） |
+| `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase） |
 | `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
 

@@ -257,6 +257,45 @@ test('静的サイトの画面でも、パッケージを名前で import でき
   assert.equal(await site.evaluate(() => document.documentElement.dataset.b + document.compatMode), 'BCSS1Compat');
 });
 
+test('TypeScriptのサーバーが動き、誤りの場所を知らせ、直すと復帰する', async () => {
+  const server = "import { greet } from './greet';\nconst name: string = 'ts';\nexport default { fetch: () => new Response(greet({ name })) };";
+  const greet = (word) => `export interface Who { name: string }\nexport const greet = (who: Who): string => '${word} ' + who.name;`;
+  await save({ 'server.ts': server, 'greet.ts': greet('hello') });
+  await type('open');
+  await responds('/@my-app/3000/', 'hello ts');
+  await save({ 'greet.ts': 'export const greet = (who: ) => 1;' });
+  await printed('/app/greet.ts:1:', 'error');
+  await save({ 'greet.ts': greet('bye') });
+  await responds('/@my-app/3000/', 'bye ts');
+});
+
+test('静的サイトでTSXが動き、CSSと画像も import できる', async () => {
+  await context.route('https://cdn.jsdelivr.net/npm/**', (route) => {
+    const path = decodeURIComponent(route.request().url().split('/npm/')[1]);
+    const body = path.endsWith('package.json') ? '{"version":"19.0.0"}'
+      : path.includes('jsx-runtime') ? 'export const jsx=(t,p)=>Object.assign(document.createElement(t),p);export const jsxs=jsx;'
+        : 'export default {}';
+    route.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/javascript', body });
+  });
+  await save({
+    'index.html': '<!doctype html><title>x</title><body><script type="module" src="/src/main.tsx"></script></body>',
+    'src/main.tsx': 'import { App } from "./App";\nimport "./style.css";\ndocument.body.append(App({ text: "hi" }));',
+    'src/App.tsx': 'import logo from "./logo.svg";\nexport const App = ({ text }: { text: string }) => <img alt={text} src={logo} />;',
+    'src/style.css': 'img { width: 77px }',
+    'src/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+    'package.json': '{"dependencies":{"react":"^19"}}',
+  });
+  await type('open');
+  await printed('を起動しました');
+  const site = await context.newPage();
+  await site.goto(`${origin}/@my-app/8080/`);
+  await site.locator('img[alt=hi]').waitFor();
+  await site.locator('img').evaluate((img) => img.decode());
+  assert.equal(await site.locator('img').evaluate((img) => getComputedStyle(img).width), '77px');
+  await save({ 'src/App.tsx': 'export const App = <;' });
+  await printed('src/App.tsx:1:', 'error');
+});
+
 test('FileSystemObserver がなくても、定期的に調べて反映する', async () => {
   await page.addInitScript(() => { delete window.FileSystemObserver; });
   await open();

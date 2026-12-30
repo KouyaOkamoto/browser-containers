@@ -94,9 +94,18 @@
 ## npmパッケージ
 
 - npmのtarballを展開するのではなく、jsDelivrの `+esm`（ESモジュールに変換済み）を使う。CommonJSの変換や、入口の解決を自分で持たずに済む。代わりに、`node_modules` の中身は本物と違い、jsDelivrの変換を信頼することになる。
-- Web Workerではimport mapを使えない。サーバーのソースは、配信するときに `import` の行き先を書き換える（`src/npm/resolve.js`）。静的サイトは、HTMLにimport mapを差し込む。
+- Web Workerではimport mapを使えない。サーバーのソースは、配信するときに `import` の行き先を書き換える（`src/build/load-module.js`）。静的サイトは、HTMLにimport mapを差し込む。
 - `import` の位置を正しく調べるため、es-module-lexer 3.0.6（MIT）を変更せずに同梱した。
 - 取得するのは、ソースが実際に `import` している指定と、それが依存するものだけ。
 - 依存先のバージョンは、メジャーバージョンが同じなら `dependencies` で入れたものに揃える。reactが2つ入ると壊れるため。
 - `node_modules/.imports.json` が目次になる。入れられないと分かったものも記録し、保存のたびに取りに行かない。
 - 自動テストでは、CDNの代役を使う。hono、zod、nanoid、react、react-dom、htmが実物で動くことは、手動で確認した。
+
+## TypeScriptとJSX
+
+- 変換にはsucrase 3.35.1（MIT）を使う。まとめた後の大きさは約200KBで、esbuild-wasmの約14MBより大幅に小さい。行番号が変わらないので、ソースマップなしでもエラーの行が手元と一致する。
+- 変換するのは配信するとき。コンテナの中のファイルは、手元と同じ内容のまま残る。
+- sucraseは、TypeScriptやJSXのファイルを初めて使うときに読み込む。
+- `namespace` は、sucraseがエラーを出さずに取り除く。気づきにくいので注意が要る。
+- サーバーの文法の誤りは、ソースを渡すタブが知らせる。ブラウザの `import()` は「取得できない」としか言わないため。静的サイトの誤りは、`open` したときと保存したときに調べて知らせる。
+- 静的サイトのコードがCSSや画像を `import` すると、行き先に `?import` を付け、静的サーバーが小さなJavaScriptを返す。

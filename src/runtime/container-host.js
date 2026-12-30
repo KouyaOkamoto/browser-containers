@@ -1,9 +1,9 @@
+import { loadModule } from '../build/load-module.js';
 import { ContainerError } from '../core/errors.js';
 import { emit } from '../core/events.js';
 import { callFs } from '../core/fs-protocol.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
 import { OverlayFS } from '../core/overlay-fs.js';
-import { resolvePackages } from '../npm/resolve.js';
 import { ServerProcess } from './server-process.js';
 
 const errorInfo = (error) => ({ code: error.code ?? 'EIO', message: error.message });
@@ -78,8 +78,7 @@ export class ContainerHost {
     try {
       if (!container) throw new ContainerError('not-running', 'コンテナは停止しています');
       if (data.type === 'source') {
-        const body = await container.fs.readFile(data.path);
-        port.postMessage({ body: await resolvePackages(container.fs, data.path, body) });
+        port.postMessage({ body: await container.readSource(data.path) });
       } else if (data.type === 'request') {
         const reply = await container.handle(data.port, data.request);
         port.postMessage(reply, reply.body ? [reply.body] : []);
@@ -121,6 +120,18 @@ class RunningContainer {
   /** [{ port, entry, state }] */
   servers() {
     return [...this.#servers].map(([port, { entry, state }]) => ({ port, entry, state }));
+  }
+
+  /** サーバーのWorkerが import するソース。 */
+  async readSource(path) {
+    if (path.endsWith('.json')) return this.fs.readFile(path);
+    try {
+      return await loadModule(this.fs, path);
+    } catch (error) {
+      // ブラウザは「読み込めない」としか言わないので、変換の失敗はここで知らせる
+      if (error.code === 'ESYNTAX') this.#log('server.error', { message: error.message });
+      throw error;
+    }
   }
 
   async handle(port, request) {

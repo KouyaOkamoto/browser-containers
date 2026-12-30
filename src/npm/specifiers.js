@@ -36,19 +36,19 @@ export function rewriteImports(source, replace) {
 
 const INLINE_SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
 
-/** JSかHTMLのファイルが import しているパッケージの指定を返す。 */
-export function packagesIn(path, text) {
-  const sources = path.endsWith('.html')
-    ? [...text.matchAll(INLINE_SCRIPT)].filter(([, attributes]) => /type\s*=\s*["']?module/i.test(attributes)).map(([, , code]) => code)
-    : [text];
-  return sources.flatMap((source) => {
-    try {
-      return importsOf(source).map(({ specifier }) => specifier).filter(parsePackage);
-    } catch {
-      return []; // 構文の誤りは、サーバーの起動時かブラウザが知らせる
-    }
-  });
+/** import 先の指定の一覧。構文に誤りがあれば空。誤りは、サーバーの起動時かブラウザが知らせる。 */
+export function importsIn(source) {
+  try {
+    return importsOf(source).map(({ specifier }) => specifier);
+  } catch {
+    return [];
+  }
 }
+
+/** HTMLの中の <script type="module"> のコードを返す。 */
+export const scriptsIn = (html) => [...html.matchAll(INLINE_SCRIPT)]
+  .filter(([, attributes]) => /type\s*=\s*["']?module/i.test(attributes))
+  .map(([, , code]) => code);
 
 /** from のあるディレクトリから見た、to の相対パス。どちらも同じ基点からのパス。 */
 export function relativePath(from, to) {
