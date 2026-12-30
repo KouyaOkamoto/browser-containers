@@ -183,6 +183,80 @@ test('動かせないフォルダーは、理由を伝えて何も作らない',
   assert.equal(await page.locator('.flow-node').count(), 4);
 });
 
+// 実際のjsDelivrの代わりに、同じ形の応答を返す
+async function fakeCdn() {
+  const requests = [];
+  const responses = {
+    'greet@latest/package.json': '{"version":"1.0.0"}',
+    'greet@^1/package.json': '{"version":"1.0.0"}',
+    'greet@^1.0.0/package.json': '{"version":"1.0.0"}',
+    'greet@1.0.0/+esm': 'import{mark}from"/npm/mark@2.0.0/+esm";export default(n)=>"hi "+n+mark',
+    'greet@1.0.0/loud/+esm': 'export const loud=(s)=>s.toUpperCase()',
+    'mark@2.0.0/+esm': 'export const mark="!"',
+  };
+  await context.route('https://cdn.jsdelivr.net/npm/**', (route) => {
+    const path = decodeURIComponent(route.request().url().split('/npm/')[1]);
+    requests.push(path);
+    route.fulfill({
+      status: path in responses ? 200 : 404,
+      headers: { 'access-control-allow-origin': '*', 'content-type': 'text/javascript' },
+      body: responses[path] ?? 'not found',
+    });
+  });
+  return requests;
+}
+const PACKAGE_SERVER = `import greet from 'greet';
+import { loud } from 'greet/loud';
+export default { fetch: () => new Response(loud(greet('a'))) };`;
+
+test('package.json のパッケージが入り、開き直しても通信せずに動く', async () => {
+  const requests = await fakeCdn();
+  await save({ 'server.js': PACKAGE_SERVER, 'package.json': '{"dependencies":{"greet":"^1"}}' });
+  await type('open');
+  await printed('パッケージを入れました（greet@1.0.0）');
+  await responds('/@my-app/3000/', 'HI A!');
+  const count = requests.length;
+  await open();
+  await responds('/@my-app/3000/', 'HI A!');
+  assert.equal(requests.length, count);
+});
+
+test('足りないパッケージを知らせ、コンテナの中の npm install で直せる', async () => {
+  await fakeCdn();
+  await save({ 'server.js': PACKAGE_SERVER });
+  await type('open');
+  await printed('npm install greet', 'error');
+  await page.getByRole('button', { name: 'my-app のターミナルを開く' }).click();
+  await type('npm install greet');
+  await printed('入れました: greet@1.0.0');
+  await responds('/@my-app/3000/', 'HI A!');
+  await type('cat package.json');
+  await printed('"greet": "^1.0.0"');
+  await type('npm ls');
+  await printed('greet@1.0.0');
+  await type('npm i nothing-here');
+  await printed('見つかりません', 'error');
+  await type('npm uninstall greet');
+  await printed('取り除きました');
+  await type('npm ls');
+  await printed('まだ何も');
+});
+
+test('静的サイトの画面でも、パッケージを名前で import できる', async () => {
+  await fakeCdn();
+  await save({
+    'index.html': '<!doctype html><html><head><title>x</title></head><body><script type="module">import g from "greet"; import "./b.js"; document.title = g("inline");</script></body></html>',
+    'b.js': 'import { loud } from "greet/loud"; document.documentElement.dataset.b = loud("b");',
+    'package.json': '{"dependencies":{"greet":"^1"}}',
+  });
+  await type('open');
+  await printed('を起動しました');
+  const site = await context.newPage();
+  await site.goto(`${origin}/@my-app/8080/`);
+  await site.waitForFunction(() => document.title === 'hi inline!');
+  assert.equal(await site.evaluate(() => document.documentElement.dataset.b + document.compatMode), 'BCSS1Compat');
+});
+
 test('FileSystemObserver がなくても、定期的に調べて反映する', async () => {
   await page.addInitScript(() => { delete window.FileSystemObserver; });
   await open();

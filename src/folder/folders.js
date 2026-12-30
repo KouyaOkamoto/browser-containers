@@ -2,6 +2,9 @@ import { ContainerError } from '../core/errors.js';
 import { acquire } from '../core/locks.js';
 import { pickName } from '../core/names.js';
 import { parentOf } from '../core/overlay-fs.js';
+import { Cdn } from '../npm/cdn.js';
+import { readManifest, syncPackages } from '../npm/packages.js';
+import { containerProject, draftProject } from '../npm/project.js';
 import { LinkStore } from './link-store.js';
 import { APP_DIR, CONFIG, readProject } from './project.js';
 import { diffFiles, readBytes, scanFolder, stampOf } from './scan.js';
@@ -20,6 +23,7 @@ export class Folders {
   #start;
   #notify;
   #store;
+  #cdn = new Cdn();
   #watching = new Map(); // コンテナID → { sync, stop }
 
   /**
@@ -58,6 +62,7 @@ export class Folders {
     const name = pickName(handle.name, (await this.#engine.ps()).map((c) => c.name));
     const contents = {};
     for (const [path, file] of files) contents[`${APP_DIR}/${path}`] = await readBytes(file);
+    await this.#installPackages(name, draftProject(contents, APP_DIR), from === 'static');
     // 付属のイメージと名前がぶつからないようにする
     const ref = `folder/${name}`;
     await this.#engine.build({ ref, from, files: contents, servers });
@@ -138,6 +143,23 @@ export class Folders {
     return true;
   }
 
+  /** package.json の dependencies を入れる。失敗しても、コンテナは動かして直せるようにする。 */
+  async #installPackages(name, project, isStatic) {
+    try {
+      const { dependencies = {}, devDependencies = {} } = await readManifest(project);
+      const { added, failed, missing } = await syncPackages(project, { cdn: this.#cdn, dependencies });
+      if (added.length) this.#notify(`${name}: パッケージを入れました（${added.join('、')}）`);
+      for (const message of failed) this.#notify(`${name}: ${message}`, { error: true });
+      // サーバーなら起動の失敗として出る。静的サイトではブラウザの中でしか分からないので、ここで知らせる
+      const unknown = missing.filter((other) => !Object.hasOwn(devDependencies, other));
+      if (isStatic && unknown.length) {
+        this.#notify(`${name}: package.json の dependencies にありません: ${unknown.join('、')}`, { error: true });
+      }
+    } catch (error) {
+      this.#notify(`${name}: パッケージを入れられませんでした（${error.message}）`, { error: true });
+    }
+  }
+
   async #sync(id, name) {
     const link = await this.#store.get(id);
     if (!link) return;
@@ -159,6 +181,10 @@ export class Folders {
       await fs('writeFile', path, body);
     }
     await this.#store.put({ ...link, stamps: stampsOf(files) });
+    if ([...changed, ...removed].some((path) => /\.(m?js|html)$|^package\.json$/.test(path))) {
+      const isStatic = Object.values((await this.#engine.ps()).find((c) => c.id === id)?.servers ?? {}).includes('/lib/static.js');
+      await this.#installPackages(name, containerProject(this.#engine, id, APP_DIR), isStatic);
+    }
     await this.#engine.restartServers(id);
     this.#notify(`${name}: ${summarize([...changed, ...removed])} の変更を反映しました`);
     if (changed.includes(CONFIG)) {

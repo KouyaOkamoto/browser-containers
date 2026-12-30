@@ -19,6 +19,23 @@ const TYPES = {
   mp4: 'video/mp4',
 };
 
+const IMPORTS = '/app/node_modules/.imports.json';
+
+/** 画面の中で import 'react' と書けるよう、npm install したものの import map を差し込む。 */
+async function addImportMap(html, fs) {
+  if (!await fs.exists(IMPORTS)) return html;
+  const { imports } = JSON.parse(await fs.readFile(IMPORTS, 'utf-8'));
+  const map = JSON.stringify({
+    imports: Object.fromEntries(Object.entries(imports).map(([name, file]) => [name, `/node_modules/${file}`])),
+  }).replaceAll('<', '\\u003c');
+  const tag = `<script type="importmap">${map}</script>`;
+  // import map は最初の module より前に要る。doctypeより前に置くと表示が崩れる
+  const at = /<head\b[^>]*>|<html\b[^>]*>|<!doctype[^>]*>/gi;
+  const last = [...html.matchAll(at)].at(-1);
+  const position = last ? last.index + last[0].length : 0;
+  return html.slice(0, position) + tag + html.slice(position);
+}
+
 export default {
   async fetch(request, { fs }) {
     let path = `/app${decodeURIComponent(new URL(request.url).pathname)}`;
@@ -27,6 +44,9 @@ export default {
       return new Response('Not Found\n', { status: 404 });
     }
     const type = TYPES[path.split('.').at(-1).toLowerCase()] ?? 'application/octet-stream';
-    return new Response(await fs.readFile(path), { headers: { 'content-type': type } });
+    const body = path.endsWith('.html')
+      ? await addImportMap(await fs.readFile(path, 'utf-8'), fs)
+      : await fs.readFile(path);
+    return new Response(body, { headers: { 'content-type': type } });
   },
 };

@@ -3,6 +3,7 @@ import { emit } from '../core/events.js';
 import { callFs } from '../core/fs-protocol.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
 import { OverlayFS } from '../core/overlay-fs.js';
+import { resolvePackages } from '../npm/resolve.js';
 import { ServerProcess } from './server-process.js';
 
 const errorInfo = (error) => ({ code: error.code ?? 'EIO', message: error.message });
@@ -77,7 +78,8 @@ export class ContainerHost {
     try {
       if (!container) throw new ContainerError('not-running', 'コンテナは停止しています');
       if (data.type === 'source') {
-        port.postMessage({ body: await container.fs.readFile(data.path) });
+        const body = await container.fs.readFile(data.path);
+        port.postMessage({ body: await resolvePackages(container.fs, data.path, body) });
       } else if (data.type === 'request') {
         const reply = await container.handle(data.port, data.request);
         port.postMessage(reply, reply.body ? [reply.body] : []);

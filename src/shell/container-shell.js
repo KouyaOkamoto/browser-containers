@@ -1,5 +1,6 @@
 import { ContainerError } from '../core/errors.js';
 import { normalizePath } from '../core/overlay-fs.js';
+import { npm } from '../npm/cli.js';
 import { curl } from './curl.js';
 import { parseOptions, tokenize, usage } from './parse.js';
 
@@ -9,6 +10,7 @@ const HELP = `使えるコマンド
   echo 文字        結果は > パス で書き込み、>> パス で追記できる
   curl [-i] [-X メソッド] [-d 本文] http://コンテナ:ポート/パス
                    localhost はこのコンテナ自身を指す
+  npm install [パッケージ]   npm uninstall パッケージ   npm ls
   clear            表示を消す
   exit             このタブを閉じる`;
 
@@ -106,6 +108,8 @@ export class ContainerShell {
       case 'curl':
         await this.#fs('exists', '/'); // 停止中のコンテナからは送れないようにする
         return curl(args, { fetch: this.#fetch, from: this.#container.name });
+      case 'npm':
+        return npm(args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
       default:
         throw new ContainerError('ENOCMD', HOST_COMMANDS.includes(command)
           ? `${command} はコンテナの外のコマンドです。「ブラウザ」のターミナルで実行してください`

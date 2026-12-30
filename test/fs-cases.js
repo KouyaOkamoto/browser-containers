@@ -32,6 +32,7 @@ export const cases = {
     equal(await fs.readdir('/'), ['etc', 'lib']);
     equal(await fs.readdir('/lib'), ['a.js', 'sub']);
     equal((await fs.stat('/etc/motd')).size, 5);
+    equal(await fs.listFiles('/lib'), ['/lib/a.js', '/lib/sub/b.js']);
     await fails(fs.readFile('/none'), 'ENOENT');
     await fails(fs.readFile('/lib'), 'EISDIR');
     await fails(fs.readdir('/etc/motd'), 'ENOTDIR');

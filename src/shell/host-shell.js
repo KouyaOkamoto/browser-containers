@@ -113,7 +113,7 @@ export class HostShell {
     };
     if (Object.hasOwn(commands, name)) return commands[name]();
     if (Object.hasOwn(UNSUPPORTED, name)) throw new ContainerError('ENOSYS', UNSUPPORTED[name]);
-    if (['ls', 'cat', 'cd', 'pwd', 'mkdir', 'echo', 'sh'].includes(name)) {
+    if (['ls', 'cat', 'cd', 'pwd', 'mkdir', 'echo', 'sh', 'npm'].includes(name)) {
       throw new ContainerError('ENOCMD', `${name} はコンテナの中で実行します。図のコンテナを押すと、中に入れます`);
     }
     throw new ContainerError('ENOCMD', `コマンドがありません: ${name}（help で一覧を見られます）`);
