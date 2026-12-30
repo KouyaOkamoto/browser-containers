@@ -10,6 +10,12 @@ export const definitions = [
     },
   },
   {
+    ref: 'static',
+    from: 'base',
+    files: { '/lib/static.js': file('./static/server.js') },
+    servers: { 8080: '/lib/static.js' },
+  },
+  {
     ref: 'api',
     from: 'base',
     files: {

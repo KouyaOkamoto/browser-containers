@@ -43,6 +43,8 @@ beforeEach(async () => {
     engine,
     start: async (id) => { byId(id).running = true; },
     attach: ({ name }) => attached.push(name),
+    openFolder: async (container) => `open:${container?.name}`,
+    logs: (name) => (name === 'api' ? ':3000 hi' : undefined),
     fetch,
   });
   inside = new ContainerShell({ engine, container: containers[0], fetch });
@@ -146,4 +148,15 @@ test('コンテナの中のcurlは送信元を付け、localhostは自分を指�
 test('exec -it はターミナルを開く', async () => {
   await ok('exec -it api sh');
   assert.deepEqual(attached, ['api']);
+});
+
+test('restart、logs、open', async () => {
+  await ok('run --name quiet api');
+  await ok('restart api');
+  assert.equal(containers[0].running, true);
+  assert.equal(await ok('logs api'), ':3000 hi');
+  assert.match(await ok('logs quiet'), /まだ/);
+  assert.equal(await ok('open'), 'open:undefined');
+  assert.equal(await ok('open api'), 'open:api');
+  await fails('run -v .:/app api', /open/);
 });

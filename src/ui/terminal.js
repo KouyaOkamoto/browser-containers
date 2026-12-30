@@ -119,7 +119,8 @@ export class Terminal {
     if (this.#current === key) this.#select(neighbor);
   }
 
-  showError(key, message) { this.#sessions.get(key).session.print('error', message); }
+  /** コマンドの結果とは別に、知らせを出す。@param className 'result' | 'error' */
+  print(key, className, message) { this.#sessions.get(key).session.print(className, message); }
 
   /** なくなったコンテナのタブを閉じ、停止中のものは薄く表示する。@param states Map(キー → 実行中か) */
   sync(states) {

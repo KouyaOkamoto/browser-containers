@@ -22,8 +22,11 @@ export class Engine {
 
   images() { return this.#store.listImages(); }
 
-  /** 書き込み層を持つコンテナを作る。起動は、このIDでコンテナのタブを開いて行う。 */
-  async create({ name, image: ref }) {
+  /**
+   * 書き込み層を持つコンテナを作る。起動は、このIDを指定して別に行う。
+   * @param workdir ターミナルで入ったときの、最初のディレクトリ
+   */
+  async create({ name, image: ref, workdir = '/' }) {
     if (!NAME.test(name)) {
       throw new ContainerError('EINVAL', `名前に使えるのは英小文字、数字、_ . - です: ${name}`);
     }
@@ -36,6 +39,7 @@ export class Engine {
       image: ref,
       layers: image.layers,
       servers: image.servers,
+      workdir,
       created: Date.now(),
     };
     await this.#store.addContainer(container);
@@ -70,26 +74,35 @@ export class Engine {
 
   /** 実行中のコンテナのファイルを操作する。別のタブで動いていてもよい。 */
   async fs(id, method, ...args) {
+    return unwrap(await this.#ask(id, { type: 'fs', method, args }));
+  }
+
+  /** コンテナは動かしたまま、中のサーバーだけを起動し直す。 */
+  async restartServers(id) {
+    await this.#ask(id, { type: 'restart' });
+  }
+
+  /** コンテナを動かしているタブに依頼し、返事を待つ。 */
+  async #ask(id, message) {
     const { name } = await this.#get(id);
     if (!(await listAlive()).has(id)) {
       throw new ContainerError('ENOTRUNNING', `コンテナが実行中ではありません: ${name}（ブラウザのターミナルで start ${name}）`);
     }
     const requestId = crypto.randomUUID();
-    const result = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const finish = (settle, value) => {
         clearTimeout(timer);
         this.#control.removeEventListener('message', onMessage);
         settle(value);
       };
       const onMessage = ({ data }) => {
-        if (data.type === 'fs-result' && data.requestId === requestId) finish(resolve, data);
+        if (data.type === 'reply' && data.requestId === requestId) finish(resolve, data);
       };
       const timer = setTimeout(() => finish(reject,
         new ContainerError('ETIMEDOUT', `${name} が応答しません`)), REPLY_TIMEOUT);
       this.#control.addEventListener('message', onMessage);
-      this.#control.postMessage({ type: 'fs', id, requestId, method, args });
+      this.#control.postMessage({ ...message, id, requestId });
     });
-    return unwrap(result);
   }
 
   async rm(id) {

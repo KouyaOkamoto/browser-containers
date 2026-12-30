@@ -1,4 +1,5 @@
 import { onEvent } from '../core/events.js';
+import { Folders } from '../folder/folders.js';
 import { ContainerHost } from '../runtime/container-host.js';
 import { appUrl } from '../runtime/service-worker-client.js';
 import { ContainerShell } from '../shell/container-shell.js';
@@ -17,12 +18,30 @@ const BROWSER = 'browser'; // コンテナの外を操作するタブ
 
 let engine;
 let host;
+let folders;
 let containers = [];
 const terminal = new Terminal($('#terminal'));
 const map = new FlowDiagram($('#map'), (name) => {
   if (name === BROWSER) openBrowser();
   else attach(containers.find((c) => c.name === name));
 });
+
+const notify = (message, { error = false } = {}) => terminal.print(BROWSER, error ? 'error' : 'result', message);
+const notifyError = (message) => notify(message, { error: true });
+
+// サーバーの記録: Map(コンテナ名 → 行の配列)。このページを開いている間だけ持つ
+const logs = new Map();
+const LOG_LIMIT = 500;
+
+function record({ type, container, port, message }) {
+  const text = message ?? { 'server.listening': '起動しました', 'server.killed': '停止しました' }[type];
+  if (!text) return;
+  const lines = logs.get(container) ?? [];
+  lines.push(`:${port} ${text}`);
+  logs.set(container, lines.slice(-LOG_LIMIT));
+  // 起動の失敗などは、logs を打たなくても気付けるようにする
+  if (type === 'server.error') notifyError(`${container}:${port} ${text}`);
+}
 
 /** コンテナの中に入ったタブを開く。 */
 function attach(container) {
@@ -61,7 +80,7 @@ async function resume() {
   for (const id of ids) {
     await start(id).catch((error) => {
       // 別のタブで動いているなら、そのまま地図に出す
-      if (error.code !== 'ERUNNING') terminal.showError(BROWSER, error.message);
+      if (error.code !== 'ERUNNING') notifyError(error.message);
     });
   }
 }
@@ -77,6 +96,7 @@ const refresh = coalesce(async () => {
     ports: Object.keys(servers).map((port) => ({ port, href: appUrl(`@${name}/${port}/`) })),
   })));
   syncTabs();
+  await folders?.update(containers);
 });
 
 let shell;
@@ -100,13 +120,22 @@ const ready = (async () => {
   const { clientId, store, engine: created } = await bootstrap();
   engine = created;
   host = new ContainerHost(store, clientId);
-  shell = new HostShell({ engine, start, attach });
+  folders = await Folders.create({ engine, start, notify });
+  shell = new HostShell({
+    engine,
+    start,
+    attach,
+    openFolder: (container) => (container ? folders.reopen(container) : folders.open()),
+    logs: (name) => logs.get(name)?.join('\n'),
+  });
   onEvent((event) => {
     map.push(event);
+    if (event.type.startsWith('server.')) record(event);
     if (event.type.startsWith('container.')) refresh();
   });
   await resume();
   await refresh();
+  await folders.resume();
   document.documentElement.dataset.ready = 'true';
 })();
-ready.catch((error) => terminal.showError(BROWSER, `起動できませんでした: ${error.message}`));
+ready.catch((error) => notifyError(`起動できませんでした: ${error.message}`));

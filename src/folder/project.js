@@ -1,0 +1,43 @@
+import { ContainerError } from '../core/errors.js';
+import { normalizePath } from '../core/overlay-fs.js';
+
+export const CONFIG = 'container.json';
+export const APP_DIR = '/app';
+
+/**
+ * フォルダーの中身から、どう動かすかを決める。
+ *   container.json があれば、その servers（{ "3000": "server.js" }）と from に従う
+ *   server.js があれば、3000番のサーバーとして動かす
+ *   index.html があれば、静的サイトとして8080番で配信する
+ * @param files Map(相対パス → File)
+ */
+export async function readProject(files) {
+  if (files.has(CONFIG)) return readConfig(files);
+  if (files.has('server.js')) return { from: 'base', servers: { 3000: `${APP_DIR}/server.js` } };
+  if (files.has('index.html')) return { from: 'static', servers: {} };
+  throw new ContainerError('ENOENTRY',
+    `動かすものが見つかりません。フォルダーの直下に server.js、index.html、${CONFIG} のどれかを置いてください`);
+}
+
+async function readConfig(files) {
+  const invalid = (message) => new ContainerError('ECONFIG', `${CONFIG}: ${message}`);
+  let config;
+  try {
+    config = JSON.parse(await files.get(CONFIG).text());
+  } catch (error) {
+    throw invalid(error.message);
+  }
+  const { from = 'base', servers } = config ?? {};
+  if (typeof from !== 'string') throw invalid('from はイメージ名の文字列にしてください');
+  if (!servers || typeof servers !== 'object' || !Object.keys(servers).length) {
+    throw invalid('servers に { "3000": "server.js" } の形で書いてください');
+  }
+  const resolved = {};
+  for (const [port, entry] of Object.entries(servers)) {
+    if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) throw invalid(`ポート番号が正しくありません: ${port}`);
+    const path = typeof entry === 'string' ? normalizePath(`/${entry}`) : '';
+    if (!files.has(path.slice(1))) throw invalid(`ファイルがありません: ${entry}`);
+    resolved[port] = APP_DIR + path;
+  }
+  return { from, servers: resolved };
+}

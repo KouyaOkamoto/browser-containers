@@ -12,15 +12,31 @@ const callFs = (method) => (...args) => new Promise((resolve, reject) => {
   postMessage({ type: 'fs', id, method, args });
 });
 
+const format = (args) => args.map((a) => {
+  if (a instanceof Error) return a.stack ?? String(a);
+  try {
+    return typeof a === 'string' ? a : JSON.stringify(a) ?? String(a);
+  } catch {
+    return String(a);
+  }
+}).join(' ');
+const log = (...args) => postMessage({ type: 'log', message: format(args) });
+
+// サーバーのコードが普通に console.log しても、logs で見られるようにする
+for (const level of ['log', 'info', 'warn', 'error']) {
+  const original = console[level].bind(console);
+  console[level] = (...args) => {
+    original(...args);
+    log(...args);
+  };
+}
+
 function createContext({ container, port }) {
   return Object.freeze({
     container,
     port,
     fs: Object.freeze(Object.fromEntries(FS_METHODS.map((name) => [name, callFs(name)]))),
-    log: (...args) => postMessage({
-      type: 'log',
-      message: args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '),
-    }),
+    log,
   });
 }
 

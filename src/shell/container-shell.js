@@ -19,11 +19,12 @@ export class ContainerShell {
   #engine;
   #container;
   #fetch;
-  #cwd = '/';
+  #cwd;
 
   constructor({ engine, container, fetch = (...args) => globalThis.fetch(...args) }) {
     this.#engine = engine;
     this.#container = container;
+    this.#cwd = container.workdir ?? '/';
     this.#fetch = fetch;
   }
 
