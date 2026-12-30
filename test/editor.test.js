@@ -235,6 +235,63 @@ test('ファイルをまたいだ補完と、検索が使える', async () => {
   assert.deepEqual(external, []);
 });
 
+test('npmパッケージの型を補完に使い、コンテナには入れない', async () => {
+  const module = 'export const greet = (o) => o.who;';
+  const responses = {
+    'greet@^1/package.json': '{"name":"greet","version":"1.0.0","types":"./index.d.ts"}',
+    'greet@1.0.0/package.json': '{"name":"greet","version":"1.0.0","types":"./index.d.ts"}',
+    'greet@1.0.0/+esm': module,
+    'greet@1.0.0/index.d.ts': "export * from './greet.js';",
+    'greet@1.0.0/greet.d.ts': 'export declare const greet: (o: { who: string; volume?: number }) => string;',
+    'greet@^2/package.json': '{"name":"greet","version":"2.0.0","types":"./index.d.ts"}',
+    'greet@2.0.0/package.json': '{"name":"greet","version":"2.0.0","types":"./index.d.ts"}',
+    'greet@2.0.0/+esm': module,
+    'greet@2.0.0/index.d.ts': "export * from './greet.js';",
+    'greet@2.0.0/greet.d.ts': 'export declare const greet: (o: { who: string; pitch?: number }) => string;',
+  };
+  await context.route('https://cdn.jsdelivr.net/npm/**', (route) => {
+    const path = decodeURIComponent(route.request().url().split('/npm/')[1]);
+    route.fulfill({
+      status: path in responses ? 200 : 404,
+      headers: { 'access-control-allow-origin': '*', 'content-type': 'text/javascript' },
+      body: responses[path] ?? 'not found',
+    });
+  });
+  await save({
+    'package.json': '{ "dependencies": { "greet": "^1" } }',
+    'server.ts': "import { greet } from 'greet';\nexport default { fetch: () => new Response(greet({ who: 'a' })) };\n",
+  });
+  await command('open');
+  await printed('を起動しました');
+  const editor = await edit('edit my-app server.ts');
+  await opened(editor, 'greet');
+  await editor.locator('.editor-instance .view-lines').click();
+  await editor.keyboard.press('Control+End');
+  await editor.keyboard.type('greet({ ');
+  const suggests = (name) => until(async () => {
+    await editor.keyboard.press('Escape');
+    await editor.keyboard.press('Control+Space');
+    await editor.waitForTimeout(500);
+    return editor.locator('.suggest-widget .monaco-list-row').allInnerTexts();
+  }, (rows) => rows.some((text) => text.includes(name)));
+  await suggests('volume');
+
+  // コンテナに入っているのは、実行用のファイルだけ
+  const inside = await page.evaluate(async () => {
+    const { Engine } = await import('/src/engine.js');
+    const { IdbStore } = await import('/src/core/store-idb.js');
+    const engine = new Engine(await IdbStore.open());
+    const { id } = (await engine.ps()).find(({ name }) => name === 'my-app');
+    return engine.fs(id, 'readdir', '/app/node_modules');
+  });
+  assert.deepEqual(inside.filter((name) => !name.startsWith('.')), ['greet@1.0.0']);
+
+  // エディターを開いたままバージョンを変えても、新しい型に変わる
+  await save({ 'package.json': '{ "dependencies": { "greet": "^2" } }' });
+  await suggests('pitch');
+  assert.deepEqual(external.filter((url) => !url.startsWith('https://cdn.jsdelivr.net/npm/')), []);
+});
+
 test('作成、移動、削除が手元に反映され、取り込んでいないファイルは残る', async () => {
   await save({ 'server.js': SERVER('one'), 'src/a.js': 'a', 'src/sub/b.js': 'b', 'src/.env': 'SECRET', 'lib/c.js': 'c' });
   await command('open');

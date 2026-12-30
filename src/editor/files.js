@@ -43,33 +43,43 @@ export class ContainerFiles {
   #container;
   #links;
   #confirm;
+  #types;
   #local;
   #restart;
 
   /**
    * @param links コンテナと手元のフォルダーの対応（LinkStore）
    * @param confirm 手元の変更を尋ねる関数 (フォルダー名, 内容の一覧) => { accepted, remember }
+   * @param types npmパッケージの型定義（TypeFiles）。読み取りにだけ重ねて見せる
    */
-  constructor({ engine, container, links, confirm }) {
+  constructor({ engine, container, links, confirm, types }) {
     this.#engine = engine;
     this.#container = container;
     this.#links = links;
     this.#confirm = confirm;
+    this.#types = types;
   }
 
   #fs(method, ...args) { return this.#engine.fs(this.#container.id, method, ...args); }
 
   async stat(path) {
+    const virtual = this.#types?.stat(path);
+    if (virtual) return virtual;
     const { type, size, mtime = 0 } = await this.#fs('stat', path);
     return { type, size, mtime };
   }
 
   async readDirectory(path) {
+    const virtual = this.#types?.readDirectory(path) ?? [];
+    if (virtual.length && !await this.#fs('exists', path)) return virtual;
     const names = await this.#fs('readdir', path);
-    return Promise.all(names.map(async (name) => [name, (await this.#fs('stat', normalizePath(`${path}/${name}`))).type]));
+    const entries = await Promise.all(names.map(async (name) => [name, (await this.#fs('stat', normalizePath(`${path}/${name}`))).type]));
+    return [...new Map([...virtual, ...entries])];
   }
 
-  readFile(path) { return this.#fs('readFile', path); }
+  async readFile(path) { return this.#types?.readFile(path) ?? this.#fs('readFile', path); }
+
+  loadTypes() { return this.#types.refresh(); }
 
   /** 検索の対象になるファイル。取り込んだパッケージの中は除く。 */
   async listFiles(root) {
