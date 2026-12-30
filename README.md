@@ -18,15 +18,21 @@ Node.js 20以降と、PC版のChromium系ブラウザが必要です。
 npm start        # http://localhost:8000/ を開く
 ```
 
-中央の図に、ブラウザ、Service Worker、コンテナの間の通信が出ます。下の入力欄にdocker風のコマンドを打って操作します。一覧は `help` で見られます。
+上の図に、ブラウザ、Service Worker、コンテナの間の通信が出ます。下のターミナルで操作します。境目をドラッグすると高さを変えられます。
+
+- **「ブラウザ」のタブ**: docker風のコマンドで、コンテナの外から操作する
+- **コンテナのタブ**: 図のコンテナを押すと開く。その中で `ls` `cat` `cd` `curl` などを使う
+
+どちらも、使えるコマンドは `help` で見られます。
 
 ```
-run --name api2 api
-exec api2 sh -c "echo hello > /etc/motd"
-curl http://api2:3000/motd
+$ run --name api2 api
+（図の api2 を押す）
+api2:/$ echo hello > /etc/motd
+api2:/$ curl http://localhost:3000/motd
 ```
 
-図のポート番号を押すと、そのサーバーを新しいタブで開きます。点線の箱は停止中のコンテナです。
+図のポート番号を押すと、そのサーバーをブラウザの新しいタブで開きます。点線の箱は停止中のコンテナです。
 
 コンテナを1つずつ別のタブで動かすときは、`http://localhost:8000/manager.html` を使います。
 
@@ -59,7 +65,7 @@ npm test
 | `src/core/` | レイヤー型ファイルシステム、保存層、イメージ、ロック、イベント |
 | `src/runtime/` | タブの中でコンテナとサーバーを動かす部分（画面に依存しない） |
 | `src/engine.js` | create / ps / stop / rm / commit |
-| `src/shell.js` | docker風のコマンドの解釈（画面に依存しない） |
+| `src/shell/` | ターミナルのコマンドの解釈。コンテナの外用と中用がある（画面に依存しない） |
 | `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
 

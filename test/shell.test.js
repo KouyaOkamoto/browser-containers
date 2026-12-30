@@ -4,9 +4,11 @@ import { ContainerError } from '../src/core/errors.js';
 import { buildImage } from '../src/core/image.js';
 import { OverlayFS } from '../src/core/overlay-fs.js';
 import { MemoryStore } from '../src/core/store-memory.js';
-import { Shell, tokenize } from '../src/shell.js';
+import { ContainerShell } from '../src/shell/container-shell.js';
+import { HostShell } from '../src/shell/host-shell.js';
+import { tokenize } from '../src/shell/parse.js';
 
-let shell, containers, requests;
+let shell, inside, containers, requests, attached;
 
 // ファイルシステムは本物、コンテナの管理と通信は記録だけの代役を使う
 beforeEach(async () => {
@@ -16,35 +18,43 @@ beforeEach(async () => {
   containers = [{ id: 'abc123', name: 'api', image: 'api', servers: { 3000: '/x' }, running: true, fs: await open('a') }];
   requests = [];
   const byId = (id) => containers.find((c) => c.id === id);
-  shell = new Shell({
-    engine: {
-      ps: async () => [...containers],
-      images: async () => [{ ref: 'api', id: 'f'.repeat(64), layers }],
-      create: async ({ name, image }) => {
-        const container = { id: `new${containers.length}`, name, image, servers: {}, running: false };
-        containers.push(container);
-        return container;
-      },
-      stop: async (id) => { byId(id).running = false; },
-      rm: async (id) => {
-        if (byId(id).running) throw new ContainerError('EBUSY', '実行中');
-        containers = containers.filter((c) => c.id !== id);
-      },
-      commit: async () => ({ id: 'e'.repeat(64) }),
-      fs: (id, method, ...args) => byId(id).fs[method](...args),
+  attached = [];
+  const engine = {
+    ps: async () => [...containers],
+    images: async () => [{ ref: 'api', id: 'f'.repeat(64), layers }],
+    create: async ({ name, image }) => {
+      const container = { id: `new${containers.length}`, name, image, servers: {}, running: false };
+      containers.push(container);
+      return container;
     },
+    stop: async (id) => { byId(id).running = false; },
+    rm: async (id) => {
+      if (byId(id).running) throw new ContainerError('EBUSY', '実行中');
+      containers = containers.filter((c) => c.id !== id);
+    },
+    commit: async () => ({ id: 'e'.repeat(64) }),
+    fs: (id, method, ...args) => byId(id).fs[method](...args),
+  };
+  const fetch = async (url, { method, body, headers }) => {
+    requests.push([url, method, body, headers['x-container-from']]);
+    return new Response('body', { status: 201 });
+  };
+  shell = new HostShell({
+    engine,
     start: async (id) => { byId(id).running = true; },
-    fetch: async (url, init) => { requests.push([url, init.method, init.body]); return new Response('body', { status: 201 }); },
+    attach: ({ name }) => attached.push(name),
+    fetch,
   });
+  inside = new ContainerShell({ engine, container: containers[0], fetch });
 });
 
-const ok = async (line) => {
-  const { ok: success, output } = await shell.run(line);
+const ok = async (line, target = shell) => {
+  const { ok: success, output } = await target.run(line);
   assert.ok(success, `${line} → ${output}`);
   return output;
 };
-const fails = async (line, pattern) => {
-  const { ok: success, output } = await shell.run(line);
+const fails = async (line, pattern, target = shell) => {
+  const { ok: success, output } = await target.run(line);
   assert.equal(success, false, `${line} は失敗するはず`);
   assert.match(output, pattern);
 };
@@ -91,7 +101,9 @@ test('curlのURLとオプションを変換する', async () => {
   assert.equal(await ok(`curl api -d '{"n":1}' -i`), 'HTTP 201\nbody');
   await ok('curl -X put /@api/3000/motd');
   assert.deepEqual(requests, [
-    ['/@api/3000/users?a=1', 'GET', undefined], ['/@api/80/', 'POST', '{"n":1}'], ['/@api/3000/motd', 'PUT', undefined],
+    ['/@api/3000/users?a=1', 'GET', undefined, undefined],
+    ['/@api/80/', 'POST', '{"n":1}', undefined],
+    ['/@api/3000/motd', 'PUT', undefined, undefined],
   ]);
   await fails('curl http://localhost:3000/', /コンテナの名前/);
   await fails('curl https://example.com/', /形だけ/);
@@ -99,10 +111,39 @@ test('curlのURLとオプションを変換する', async () => {
 
 test('Dockerとの違いは、理由を添えて断る', async () => {
   await fails('exec api echo a > /etc/motd', /sh -c/);
-  await fails('exec -it api sh', /対話モード/);
+  await fails('exec -it api vim', /sh だけ/);
   await fails('run -p 80:80 api', /要りません/);
   await fails('pull nginx', /レジストリ/);
-  await fails('ls /', /exec api ls/);
+  await fails('ls /', /コンテナを押すと/);
   await fails('constructor', /コマンドがありません/);
   await fails('ps | grep api', /対応していません/);
+});
+
+test('コンテナの中では、現在のディレクトリを基準に操作する', async () => {
+  const run = (line) => ok(line, inside);
+  assert.equal(inside.prompt, 'api:/$');
+  await run('mkdir -p /work/sub');
+  await run('cd work');
+  assert.equal(inside.prompt, 'api:/work$');
+  await run('echo hi > a.txt');
+  assert.equal(await run('cat ./a.txt ../etc/motd'), 'hi\nhello\n');
+  assert.equal(await run('ls -l'), '-        3  a.txt\nd        0  sub');
+  await run('cd ..');
+  assert.equal(await run('pwd'), '/\n');
+  await fails('cd /etc/motd', /ENOTDIR/, inside);
+  await fails('cd /none', /ENOENT/, inside);
+  await fails('echo a | cat', /記号/, inside);
+  await fails('ps', /ブラウザ/, inside);
+  assert.equal((await inside.run('exit')).exit, true);
+});
+
+test('コンテナの中のcurlは送信元を付け、localhostは自分を指す', async () => {
+  await ok('curl http://localhost:3000/', inside);
+  await ok('curl http://web:8080/', inside);
+  assert.deepEqual(requests.map(([url, , , from]) => [url, from]), [['/@api/3000/', 'api'], ['/@web/8080/', 'api']]);
+});
+
+test('exec -it はターミナルを開く', async () => {
+  await ok('exec -it api sh');
+  assert.deepEqual(attached, ['api']);
 });

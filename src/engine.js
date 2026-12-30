@@ -72,7 +72,7 @@ export class Engine {
   async fs(id, method, ...args) {
     const { name } = await this.#get(id);
     if (!(await listAlive()).has(id)) {
-      throw new ContainerError('ENOTRUNNING', `コンテナが実行中ではありません: ${name}`);
+      throw new ContainerError('ENOTRUNNING', `コンテナが実行中ではありません: ${name}（ブラウザのターミナルで start ${name}）`);
     }
     const requestId = crypto.randomUUID();
     const result = await new Promise((resolve, reject) => {

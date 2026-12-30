@@ -13,14 +13,8 @@
   <div id="map"></div>
   <ol id="steps" class="visually-hidden" role="log" aria-label="通信の履歴（新しい順）"></ol>
   <div id="terminal">
-    <div id="terminal-panel" hidden>
-      <button type="button" id="terminal-close" aria-label="結果を閉じる" title="閉じる（Esc）">×</button>
-      <div id="terminal-output" role="log" aria-label="実行結果" tabindex="0"></div>
-    </div>
-    <form id="terminal-form">
-      <label for="command">$</label>
-      <input id="command" name="command" aria-label="コマンド" placeholder="help" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>
-    </form>
+    <div id="terminal-resize" role="separator" aria-orientation="horizontal" aria-label="ターミナルの高さ" tabindex="0"></div>
+    <div id="terminal-tabs" role="tablist" aria-label="ターミナル"></div>
   </div>
 </body>
 </html>
