@@ -40,7 +40,7 @@ function record({ type, container, port, message }) {
   lines.push(`:${port} ${text}`);
   logs.set(container, lines.slice(-LOG_LIMIT));
   // 起動の失敗などは、logs を打たなくても気付けるようにする
-  if (type === 'server.error') notifyError(`${container}:${port} ${text}`);
+  if (type === 'server.error') notifyError(`${container}${port ? `:${port}` : ''} ${text}`);
 }
 
 /** コンテナの中に入ったタブを開く。 */

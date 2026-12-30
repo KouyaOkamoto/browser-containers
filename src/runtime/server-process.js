@@ -1,3 +1,4 @@
+import { loadModule } from '../build/load-module.js';
 import { ContainerError } from '../core/errors.js';
 import { callFs } from '../core/fs-protocol.js';
 import { appUrl } from './service-worker-client.js';
@@ -59,7 +60,10 @@ export class ServerProcess {
       this.#pending.get(message.id)?.resolve(message.reply);
       this.#pending.delete(message.id);
     } else if (message.type === 'fs') {
-      const result = await callFs(this.#fs, message.method, message.args);
+      const result = message.method === 'loadPageModule'
+        ? await loadModule(this.#fs, message.args[0], { forPage: true })
+          .then((value) => ({ value }), ({ code = 'EIO', message: text }) => ({ error: { code, message: text } }))
+        : await callFs(this.#fs, message.method, message.args);
       this.#worker.postMessage({ type: 'fs-result', id: message.id, ...result });
     }
   }

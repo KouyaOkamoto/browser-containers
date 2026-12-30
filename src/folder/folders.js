@@ -1,3 +1,4 @@
+import { isModule } from '../build/compile.js';
 import { ContainerError } from '../core/errors.js';
 import { acquire } from '../core/locks.js';
 import { pickName } from '../core/names.js';
@@ -147,10 +148,11 @@ export class Folders {
   async #installPackages(name, project, isStatic) {
     try {
       const { dependencies = {}, devDependencies = {} } = await readManifest(project);
-      const { added, failed, missing } = await syncPackages(project, { cdn: this.#cdn, dependencies });
+      const { added, failed, missing, broken } = await syncPackages(project, { cdn: this.#cdn, dependencies });
       if (added.length) this.#notify(`${name}: パッケージを入れました（${added.join('、')}）`);
       for (const message of failed) this.#notify(`${name}: ${message}`, { error: true });
       // サーバーなら起動の失敗として出る。静的サイトではブラウザの中でしか分からないので、ここで知らせる
+      if (isStatic) for (const message of broken) this.#notify(`${name}: ${message}`, { error: true });
       const unknown = missing.filter((other) => !Object.hasOwn(devDependencies, other));
       if (isStatic && unknown.length) {
         this.#notify(`${name}: package.json の dependencies にありません: ${unknown.join('、')}`, { error: true });
@@ -181,7 +183,7 @@ export class Folders {
       await fs('writeFile', path, body);
     }
     await this.#store.put({ ...link, stamps: stampsOf(files) });
-    if ([...changed, ...removed].some((path) => /\.(m?js|html)$|^package\.json$/.test(path))) {
+    if ([...changed, ...removed].some((path) => isModule(path) || /\.html$|^(package|tsconfig)\.json$/.test(path))) {
       const isStatic = Object.values((await this.#engine.ps()).find((c) => c.id === id)?.servers ?? {}).includes('/lib/static.js');
       await this.#installPackages(name, containerProject(this.#engine, id, APP_DIR), isStatic);
     }

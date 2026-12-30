@@ -36,12 +36,31 @@ async function addImportMap(html, fs) {
   return html.slice(0, position) + tag + html.slice(position);
 }
 
+const MODULE = /\.(m?[jt]s|[jt]sx)$/;
+const javascript = (body) => new Response(body, { headers: { 'content-type': TYPES.js } });
+
+/** import './style.css' や import logo from './logo.svg' と書けるようにする。 */
+const importedAsset = (path) => javascript(path.endsWith('.css')
+  ? `const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: import.meta.url.split('?')[0] });
+await new Promise((resolve) => { link.onload = link.onerror = resolve; document.head.append(link); });`
+  : "export default import.meta.url.split('?')[0];");
+
 export default {
-  async fetch(request, { fs }) {
-    let path = `/app${decodeURIComponent(new URL(request.url).pathname)}`;
+  async fetch(request, { fs, log, loadPageModule }) {
+    const { pathname, search } = new URL(request.url);
+    let path = `/app${decodeURIComponent(pathname)}`;
     if (path.endsWith('/')) path += 'index.html';
     if (!await fs.exists(path) || (await fs.stat(path)).type === 'dir') {
       return new Response('Not Found\n', { status: 404 });
+    }
+    if (search === '?import') return importedAsset(path);
+    if (MODULE.test(path)) {
+      try {
+        return javascript(await loadPageModule(path));
+      } catch (error) {
+        log(error.message);
+        return new Response(`${error.message}\n`, { status: 500 });
+      }
     }
     const type = TYPES[path.split('.').at(-1).toLowerCase()] ?? 'application/octet-stream';
     const body = path.endsWith('.html')

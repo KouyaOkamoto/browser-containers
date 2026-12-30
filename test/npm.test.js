@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test';
 import { Cdn } from '../src/npm/cdn.js';
 import { syncPackages } from '../src/npm/packages.js';
 import { draftProject } from '../src/npm/project.js';
-import { packagesIn, parsePackage, relativePath, rewriteImports } from '../src/npm/specifiers.js';
+import { importsIn, parsePackage, relativePath, rewriteImports, scriptsIn } from '../src/npm/specifiers.js';
 
 // 実際のjsDelivrの応答と同じ形にした、小さな代役
 const RESPONSES = {
@@ -48,15 +48,15 @@ test('importだけを書き換え、文字列やコメントには触れない',
 });
 
 test('JSとHTMLから、使っているパッケージを集める', () => {
-  assert.deepEqual(packagesIn('a.js', 'import "a/b"; import "./c"; import "https://x"'), ['a/b']);
-  assert.deepEqual(packagesIn('a.html', '<script>import "no"</script><script type="module" async>import "yes"</script>'), ['yes']);
-  assert.deepEqual(packagesIn('a.js', 'import {'), []);
+  assert.deepEqual(importsIn('import "a/b"; import "./c";'), ['a/b', './c']);
+  assert.deepEqual(scriptsIn('<script>import "no"</script><script type="module" async>import "yes"</script>'), ['import "yes"']);
+  assert.deepEqual(importsIn('import {'), []);
 });
 
 test('依存も含めて取得し、直接入れたものに揃え、2回目は通信しない', async () => {
   contents['/app/server.js'] = 'import "a/deep/sub"; import "b"; import "zzz";';
   const report = await sync({ a: '^1', b: '*' });
-  assert.deepEqual(report, { added: ['a@1.2.0', 'b@3.0.0'], failed: [], missing: ['zzz'] });
+  assert.deepEqual(report, { added: ['a@1.2.0', 'b@3.0.0'], failed: [], missing: ['zzz'], broken: [] });
   // bが求める a@1.9.9 ではなく、直接入れた a@1.2.0 を共有する
   assert.deepEqual(installed(), ['@s/c@1.0.0/_root.esm.js', 'a@1.2.0/_root.esm.js', 'a@1.2.0/deep/sub.esm.js', 'b@3.0.0/_root.esm.js']);
   assert.match(contents['/app/node_modules/b@3.0.0/_root.esm.js'], /"\.\.\/a@1\.2\.0\/_root\.esm\.js".*"\.\.\/@s\/c@1\.0\.0\/_root\.esm\.js"/);
