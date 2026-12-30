@@ -299,6 +299,50 @@ test('静的サイトでTSXが動き、CSSと画像も import できる', async 
   await printed('src/App.tsx:1:', 'error');
 });
 
+test('保存すると開いている画面が再読み込みされ、失敗したら前の画面を残す', async () => {
+  const server = (text) => `export default { fetch: () => new Response('<!doctype html><title>${text}</title><p style="height:3000px">', { headers: { 'content-type': 'text/html' } }) };`;
+  await save({ 'server.js': server('one') });
+  await type('open');
+  await responds('/@my-app/3000/', '<!doctype html><title>one</title><p style="height:3000px">'); // fetchの結果は変えない
+  const site = await context.newPage();
+  const other = await context.newPage();
+  await other.goto(`${origin}/@web/8080/`);
+  await other.evaluate(() => { window.kept = true; });
+  await site.goto(`${origin}/@my-app/3000/#here`);
+  assert.equal(await site.evaluate(() => document.compatMode + document.scripts.length), 'CSS1Compat0');
+  await site.evaluate(() => scrollTo(0, 500));
+
+  await save({ 'server.js': server('two') });
+  await site.waitForFunction(() => document.title === 'two' && scrollY === 500);
+  assert.equal(await other.evaluate(() => window.kept), true);
+
+  await site.evaluate(() => { window.kept = true; });
+  await save({ 'server.js': 'export default {' });
+  await printed('my-app:3000 Unexpected', 'error');
+  assert.equal(await site.evaluate(() => window.kept && document.title), 'two');
+
+  // 失敗している間に開いた画面も、直すと復帰する
+  await site.reload();
+  await site.getByText('動いていません').waitFor();
+  await save({ 'server.js': server('three') });
+  await site.waitForFunction(() => document.title === 'three');
+});
+
+test('管理側のページを開き直しても、アプリの画面は再読み込みしない', async () => {
+  await save({ 'index.html': '<!doctype html><title>app</title>' });
+  await type('open');
+  await printed('を起動しました');
+  const site = await context.newPage();
+  await site.goto(`${origin}/@my-app/8080/`);
+  await site.evaluate(() => { window.kept = true; });
+  await open();
+  await responds('/@my-app/8080/', '<!doctype html><title>app</title>');
+  assert.equal(await site.evaluate(() => window.kept), true);
+  // 続けて保存しても、最後の内容になる
+  for (const title of ['a', 'b', 'c']) await save({ 'index.html': `<!doctype html><title>${title}</title>` });
+  await site.waitForFunction(() => document.title === 'c');
+});
+
 test('FileSystemObserver がなくても、定期的に調べて反映する', async () => {
   await page.addInitScript(() => { delete window.FileSystemObserver; });
   await open();
