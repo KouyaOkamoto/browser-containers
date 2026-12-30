@@ -53,7 +53,20 @@ exports.activate = async (context) => {
   const root = vscode.workspace.workspaceFolders[0].uri;
   let queue = [];
 
+  /** パッケージの型定義を用意する。TypeScriptが先に探し終えていたら、もう一度探させる。 */
+  async function loadTypes() {
+    try {
+      const { needsRestart, isComplete } = await page.call('loadTypes');
+      if (needsRestart) await vscode.commands.executeCommand('typescript.restartTsServer');
+      if (!isComplete) vscode.window.setStatusBarMessage('$(warning) 一部のパッケージの型を取得できませんでした', 10_000);
+    } catch (error) {
+      vscode.window.setStatusBarMessage(`$(warning) パッケージの型を取得できませんでした（${error.message}）`, 10_000);
+    }
+  }
+  const updateTypes = () => vscode.window.setStatusBarMessage('$(sync~spin) パッケージの型を準備しています', loadTypes());
+
   page.onChange = ({ path, removed }) => {
+    if (path.endsWith('/node_modules/.imports.json')) updateTypes();
     if (!queue.length) {
       setTimeout(() => {
         changes.fire(queue);
@@ -71,9 +84,9 @@ exports.activate = async (context) => {
     onDidChangeFile: changes.event,
     watch: () => ({ dispose() {} }), // 変更は常に知らせている
     async stat({ path }) {
-      const { type, size, mtime } = await page.call('stat', path);
+      const { type, size, mtime, readonly } = await page.call('stat', path);
       known.add(path);
-      return { type: typeOf(type), size, mtime, ctime: 0 };
+      return { type: typeOf(type), size, mtime, ctime: 0, permissions: readonly ? vscode.FilePermission.Readonly : undefined };
     },
     async readDirectory({ path }) {
       const entries = await page.call('readDirectory', path);
@@ -109,6 +122,7 @@ exports.activate = async (context) => {
     },
   }));
 
+  updateTypes();
   const { file } = await vscode.commands.executeCommand('browserContainers.connect');
   // ここで待つと、前回のタブの復元（拡張機能の準備が終わるのを待っている）と互いに待ち合って止まる
   if (file) vscode.window.showTextDocument(root.with({ path: file }), { preview: false });

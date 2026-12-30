@@ -4,6 +4,7 @@ import { Engine } from '../engine.js';
 import { LinkStore } from '../folder/link-store.js';
 import { confirmLocalChange } from './confirm.js';
 import { ContainerFiles } from './files.js';
+import { TypeFiles } from './type-files.js';
 
 const SCHEME = 'container';
 const APP = new URL('../../', import.meta.url);
@@ -24,7 +25,7 @@ const load = (path) => new Promise((resolve, reject) => {
 function serve(files, container) {
   const name = `bc:editor:${crypto.randomUUID()}`;
   const channel = new BroadcastChannel(name);
-  const methods = ['stat', 'readDirectory', 'readFile', 'writeFile', 'createDirectory', 'delete', 'rename', 'listFiles', 'search'];
+  const methods = ['stat', 'readDirectory', 'readFile', 'writeFile', 'createDirectory', 'delete', 'rename', 'listFiles', 'search', 'loadTypes'];
   channel.onmessage = async ({ data: { type, id, method, args } }) => {
     if (type !== 'call' || !methods.includes(method)) return;
     try {
@@ -50,9 +51,16 @@ async function main() {
   document.title = container.name;
   if (!container.running) return fail(`${container.name} は停止しています。ターミナルで start ${container.name} と打ってから、このページを再読み込みしてください。`);
 
+  const types = new TypeFiles((method, ...args) => engine.fs(container.id, method, ...args));
   const files = new ContainerFiles({
-    engine, container, links: await LinkStore.open(), confirm: confirmLocalChange,
+    engine,
+    container,
+    links: await LinkStore.open(),
+    confirm: confirmLocalChange,
+    types,
   });
+  // 保存済みなら、エディターの本体を読み込んでいる間に終わる
+  types.load().catch(() => {});
   const channel = serve(files, container);
 
   try {
@@ -94,8 +102,10 @@ async function main() {
         'workbench.tips.enabled': false,
         // 保存するとサーバーが起動し直すので、Ctrl+Sを押したときだけ保存する
         'files.autoSave': 'off',
-        // 使っているパッケージの名前が、説明なしに外部へ送られるのを防ぐ
+        // 型定義は、パッケージの本体と同じ配布元から自前で取る（TypeFiles）
         'typescript.disableAutomaticTypeAcquisition': true,
+        'typescript.tsserver.web.typeAcquisition.enabled': false,
+        'npm.fetchOnlinePackageInfo': false,
         'security.workspace.trust.enabled': false,
         'telemetry.telemetryLevel': 'off',
       },
