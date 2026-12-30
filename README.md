@@ -18,13 +18,17 @@ Node.js 20以降と、PC版のChromium系ブラウザが必要です。
 npm start        # http://localhost:8000/ を開く
 ```
 
-`api` と `web` を順に `run` し、`web` のタブでポート `8080` のリンクを開くと、`api` のデータを使う画面が出ます。
+中央の図に、ブラウザ、Service Worker、コンテナの間の通信が出ます。下の入力欄にdocker風のコマンドを打って操作します。一覧は `help` で見られます。
 
-### 教材ページ
+```
+run --name api2 api
+exec api2 sh -c "echo hello > /etc/motd"
+curl http://api2:3000/motd
+```
 
-`http://localhost:8000/playground.html` では、`web` と `api` を1つのタブの中で動かし、通信の流れとレイヤーの変化を図で見られます。左の「実験」を上から順に試してください。
+図のポート番号を押すと、そのサーバーを新しいタブで開きます。点線の箱は停止中のコンテナです。
 
-画面下の「ターミナル」では、`ps` `run` `exec` `commit` `curl` などのdocker風のコマンドを打てます。結果はすぐ図に反映されます。一覧は `help` で見られます。
+コンテナを1つずつ別のタブで動かすときは、`http://localhost:8000/manager.html` を使います。
 
 ## サーバーの書き方
 
@@ -56,7 +60,7 @@ npm test
 | `src/runtime/` | タブの中でコンテナとサーバーを動かす部分（画面に依存しない） |
 | `src/engine.js` | create / ps / stop / rm / commit |
 | `src/shell.js` | docker風のコマンドの解釈（画面に依存しない） |
-| `src/ui/` | 管理画面、コンテナのタブ、教材ページ |
+| `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
 
 設計メモから変えた点と、確認したブラウザの挙動は [docs/prototype-notes.md](docs/prototype-notes.md) にあります。

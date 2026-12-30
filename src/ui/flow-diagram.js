@@ -4,10 +4,11 @@ const SVG = 'http://www.w3.org/2000/svg';
 const HOP_MS = 1100;
 const MAX_QUEUE = 40;
 const MAX_STEPS = 30;
+const MAX_TITLE = 14; // 箱に収まる文字数（Service Worker がちょうど入る）
 // Service Workerが自分で返すエラー。リクエストはコンテナまで届いていない
 const STOPPED_AT_GATEWAY = new Set(['not-running', 'name-not-found']);
-const GATEWAY = { id: 'gateway', x: 380, title: 'Service Worker', note: '名前からタブを探して渡す' };
-const BROWSER = { id: 'browser', x: 100, title: 'ブラウザの画面', note: 'リクエストを送る' };
+const GATEWAY = { id: 'gateway', x: 330, title: 'Service Worker' };
+const BROWSER = { id: 'browser', x: 70, title: 'ブラウザ' };
 
 const svg = (tag, attributes = {}, ...children) => {
   const node = document.createElementNS(SVG, tag);
@@ -15,6 +16,8 @@ const svg = (tag, attributes = {}, ...children) => {
   node.append(...children);
   return node;
 };
+
+const shorten = (name) => (name.length > MAX_TITLE ? `${name.slice(0, MAX_TITLE - 1)}…` : name);
 
 /**
  * net.request / net.response イベントを、起きた順に1つずつゆっくり再生する図。
@@ -31,12 +34,12 @@ export class FlowDiagram {
   constructor(root) {
     this.#root = root;
     this.#token = svg('g', { class: 'flow-token', visibility: 'hidden' },
-      svg('rect', { x: -34, y: -13, width: 68, height: 26, rx: 13 }), svg('text', { y: 5 }));
+      svg('rect', { x: -28, y: -12, width: 56, height: 24, rx: 12 }), svg('text', { y: 4 }));
   }
 
-  /** @param containers 右側に並べる [{ name, note, running }] */
+  /** @param containers 右側に並べる [{ name, running, ports: [{ port, href }] }] */
   setContainers(containers) {
-    const layout = JSON.stringify(containers.map(({ name, note }) => [name, note]));
+    const layout = JSON.stringify(containers.map(({ name, ports }) => [name, ports]));
     if (layout !== this.#layout) {
       this.#layout = layout;
       this.#draw(containers);
@@ -47,26 +50,33 @@ export class FlowDiagram {
   }
 
   #draw(containers) {
-    const height = Math.max(260, containers.length * 88);
+    const height = Math.max(200, containers.length * 84);
     const gap = height / containers.length;
     this.#nodes.clear();
-    const boxes = [{ ...BROWSER, y: height / 2 }, { ...GATEWAY, y: height / 2 }, ...containers.map(({ name, note }, i) => ({
-      id: name, x: 660, y: gap * (i + 0.5), title: name, note,
-    }))];
+    const boxes = [
+      { ...BROWSER, y: height / 2, ports: [] },
+      { ...GATEWAY, y: height / 2, ports: [] },
+      ...containers.map(({ name, ports }, i) => ({ id: name, title: name, x: 590, y: gap * (i + 0.5), ports })),
+    ];
     const lines = boxes.filter((b) => b.id !== GATEWAY.id).map((b) => svg('line', {
       x1: GATEWAY.x, y1: height / 2, x2: b.x, y2: b.y, class: 'flow-line',
     }));
     const groups = boxes.map((box) => {
-      const node = svg('g', { class: 'flow-node', transform: `translate(${box.x} ${box.y})` },
-        svg('rect', { x: -90, y: -34, width: 180, height: 68, rx: 8 }),
-        svg('text', { y: -4, class: 'flow-title' }, box.title),
-        svg('text', { y: 18, class: 'flow-note' }, box.note));
+      const { x, y, title, ports } = box;
+      const node = svg('g', { class: 'flow-node', transform: `translate(${x} ${y})` },
+        svg('rect', { x: -65, y: -30, width: 130, height: 60, rx: 8 }),
+        svg('text', { y: ports.length ? -3 : 5, class: 'flow-title' }, shorten(title)),
+        svg('title', {}, title),
+        svg('g', { class: 'flow-port' }, ...ports.map(({ port, href }, i) => svg('a', {
+          href, target: '_blank', rel: 'noopener', transform: `translate(${(i - (ports.length - 1) / 2) * 44} 17)`,
+        }, svg('text', {}, `:${port}`)))));
       this.#nodes.set(box.id, { ...box, node });
       return node;
     });
+    // 印は箱の後ろを通し、名前を隠さないようにする
     this.#root.replaceChildren(svg('svg', {
-      viewBox: `0 0 760 ${height}`, role: 'img', 'aria-label': 'ブラウザとコンテナの間の通信。内容は下の一覧にも出ます',
-    }, ...lines, ...groups, this.#token));
+      viewBox: `0 0 660 ${height}`, role: 'group', 'aria-label': 'ブラウザとコンテナの間の通信',
+    }, ...lines, this.#token, ...groups));
   }
 
   push(event) {
