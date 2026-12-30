@@ -2,6 +2,7 @@
 // いつ止められても困らないよう、メモリには状態を持たない（接続中のDBを除く）。
 import { emit } from './src/core/events.js';
 import { listAlive } from './src/core/locks.js';
+import { addReloader } from './src/core/reload.js';
 import { IdbStore } from './src/core/store-idb.js';
 
 const TIMEOUT = 10_000;
@@ -115,7 +116,9 @@ async function forward({ request, clientId }, name, port, path) {
     error: response.headers.get('x-container-error') ?? undefined,
     ms: Math.round(performance.now() - started),
   });
-  return response;
+  // フォームの送信結果は、読み直すと再送信になるので対象にしない
+  const isPage = request.mode === 'navigate' && request.method === 'GET';
+  return isPage ? addReloader(response, { container: name, port }) : response;
 }
 
 async function dispatch(request, name, port, path) {

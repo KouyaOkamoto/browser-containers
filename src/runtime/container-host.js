@@ -4,6 +4,7 @@ import { emit } from '../core/events.js';
 import { callFs } from '../core/fs-protocol.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
 import { OverlayFS } from '../core/overlay-fs.js';
+import { announceListening } from '../core/reload.js';
 import { ServerProcess } from './server-process.js';
 
 const errorInfo = (error) => ({ code: error.code ?? 'EIO', message: error.message });
@@ -35,7 +36,7 @@ export class ContainerHost {
       const result = await callFs(container.fs, method, args);
       this.#control.postMessage({ type: 'reply', requestId, ...result });
     } else if (type === 'restart') {
-      container.startServers();
+      container.startServers({ restarted: true });
       this.#control.postMessage({ type: 'reply', requestId });
     }
   }
@@ -102,16 +103,18 @@ class RunningContainer {
     this.#cleanup = cleanup;
   }
 
-  startServers() {
-    for (const port of Object.keys(this.info.servers)) this.startServer(Number(port));
+  /** @param restarted 起動し直しなら true。開いている画面が再読み込みされる */
+  startServers(options) {
+    for (const port of Object.keys(this.info.servers)) this.startServer(Number(port), options);
   }
 
-  startServer(port) {
+  startServer(port, { restarted = false } = {}) {
     const entry = this.info.servers[port];
     if (!entry) throw new ContainerError('EINVAL', `ポート${port}のサーバーは定義されていません`);
     this.#servers.get(port)?.kill();
     this.#servers.set(port, new ServerProcess({
       container: this.info, port, entry, fs: this.fs, log: this.#log,
+      onListening: () => announceListening({ container: this.info.name, port, restarted }),
     }));
   }
 
@@ -139,7 +142,14 @@ class RunningContainer {
     if (!server) {
       throw new ContainerError('connection-refused', `${this.info.name} のポート${port}は開いていません`);
     }
-    return server.handle(request);
+    try {
+      return await server.handle(request);
+    } catch (error) {
+      // 保存が続いて起動し直した場合は、新しいサーバーに渡し直す。GETなら繰り返しても害はない
+      const isReplaced = error.code === 'killed' && this.#servers.get(port) !== server;
+      if (isReplaced && ['GET', 'HEAD'].includes(request.method)) return this.handle(port, request);
+      throw error;
+    }
   }
 
   stop() {

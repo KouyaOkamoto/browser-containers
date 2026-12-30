@@ -12,17 +12,19 @@ export class ServerProcess {
   #container;
   #fs;
   #log;
+  #onListening;
   #nextId = 0;
   #pending = new Map();
   #ready;
   #settleReady;
 
-  constructor({ container, port, entry, fs, log }) {
+  constructor({ container, port, entry, fs, log, onListening }) {
     this.entry = entry;
     this.#port = port;
     this.#container = container;
     this.#fs = fs;
     this.#log = log;
+    this.#onListening = onListening;
     // 起動の成否を問わず「決着」で解決する。成否は state で見る
     this.#ready = new Promise((resolve) => { this.#settleReady = resolve; });
     // Service Workerが送信元のコンテナを見分けられるよう、URLに名前を付ける
@@ -49,8 +51,10 @@ export class ServerProcess {
   }
 
   async #onMessage(message) {
-    if (message.type === 'listening') this.#setState('listening');
-    else if (message.type === 'failed') {
+    if (message.type === 'listening') {
+      this.#setState('listening');
+      this.#onListening?.();
+    } else if (message.type === 'failed') {
       this.#log('server.error', { port: this.#port, message: message.message });
       this.#setState('failed');
       this.#worker.terminate();
