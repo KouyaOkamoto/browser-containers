@@ -32,7 +32,10 @@ export class ContainerHost {
     if (type === 'stop') container.stop();
     else if (type === 'fs') {
       const result = await callFs(container.fs, method, args);
-      this.#control.postMessage({ type: 'fs-result', requestId, ...result });
+      this.#control.postMessage({ type: 'reply', requestId, ...result });
+    } else if (type === 'restart') {
+      container.startServers();
+      this.#control.postMessage({ type: 'reply', requestId });
     }
   }
 

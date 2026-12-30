@@ -1,0 +1,194 @@
+// フォルダーの読み込みを、実際のChromiumで試す。
+// 選択画面は自動操作できないため、本物のハンドルを持つOPFSのフォルダーを選んだことにする。
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { startServer } from '../dev-server.js';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+let server, browser, context, page, origin;
+
+before(async () => {
+  server = await startServer();
+  origin = `http://localhost:${server.address().port}`;
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+beforeEach(async () => {
+  context = await browser.newContext({ reducedMotion: 'reduce' });
+  context.setDefaultTimeout(8000);
+  await context.addInitScript(() => {
+    window.showDirectoryPicker = async () => (
+      (await navigator.storage.getDirectory()).getDirectoryHandle('My App', { create: true }));
+  });
+  page = await context.newPage();
+  await open();
+});
+afterEach(() => context.close());
+
+const open = async () => {
+  await page.goto(origin);
+  await page.locator('html[data-ready=true]').waitFor();
+};
+/** { パス: 中身 }。中身が null なら消す。 */
+const save = (files) => page.evaluate(async (entries) => {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('My App', { create: true });
+  for (const [path, text] of Object.entries(entries)) {
+    const parts = path.split('/');
+    const name = parts.pop();
+    let directory = root;
+    for (const part of parts) directory = await directory.getDirectoryHandle(part, { create: true });
+    if (text === null) {
+      await directory.removeEntry(name, { recursive: true });
+      continue;
+    }
+    const writable = await (await directory.getFileHandle(name, { create: true })).createWritable();
+    await writable.write(text);
+    await writable.close();
+  }
+}, files);
+const session = () => page.locator('.terminal-session:not([hidden])');
+const type = async (line) => {
+  await session().locator('input').fill(line);
+  await session().locator('input').press('Enter');
+};
+const printed = (text, kind = 'result') => (
+  session().locator(`.terminal-output .${kind}`).filter({ hasText: text }).last().waitFor());
+const get = (path) => page.evaluate(async (url) => (await fetch(url)).text(), path);
+// waitForFunction は非同期の条件を待たずに通過するため、自前で繰り返す
+async function responds(path, expected) {
+  let actual;
+  for (const deadline = Date.now() + 8000; Date.now() < deadline;) {
+    actual = await get(path);
+    if (actual === expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(actual, expected);
+}
+
+const SERVER = (text) => `import { greet } from './lib/greet.js';
+console.log('loaded', { a: 1 });
+export default { fetch: () => new Response(greet('${text}')) };`;
+const GREET = 'export const greet = (name) => `hello ${name}`;';
+
+test('フォルダーのサーバーが動き、保存すると反映される', async () => {
+  await save({
+    'server.js': SERVER('one'), 'lib/greet.js': GREET, '.env': 'SECRET', 'node_modules/x/index.js': '', 'old.txt': 'x',
+  });
+  await type('open');
+  await printed('my-app を起動しました（:3000、3ファイル）');
+  await responds('/@my-app/3000/', 'hello one');
+  await type('logs my-app');
+  await printed(':3000 loaded {"a":1}');
+
+  await save({ 'server.js': SERVER('two') });
+  await printed('server.js の変更を反映しました');
+  await responds('/@my-app/3000/', 'hello two');
+  // import先だけを変えても反映される
+  await save({ 'lib/greet.js': GREET.replace('hello', 'bye'), 'old.txt': null, 'new/deep/a.txt': 'A' });
+  await responds('/@my-app/3000/', 'bye two');
+  // 最後に保存したファイルまで反映されるのを待つ
+  await printed('new/deep/a.txt');
+
+  await page.getByRole('button', { name: 'my-app のターミナルを開く' }).click();
+  await session().locator('.terminal-prompt').getByText('my-app:/app$').waitFor();
+  await type('ls');
+  await printed('server.js');
+  assert.equal(await session().locator('.result').last().textContent(), 'lib\nnew\nserver.js');
+  await type('cat new/deep/a.txt');
+  await printed('A');
+});
+
+test('壊れたコードのエラーが出て、直すと復帰する', async () => {
+  await save({ 'server.js': 'export default {' });
+  await type('open');
+  await printed('my-app:3000', 'error');
+  await save({ 'server.js': "import x from 'lodash'; export default { fetch() {} }" });
+  await printed('lodash', 'error');
+  await save({ 'server.js': 'export default { fetch: () => new Response("fixed") }' });
+  await responds('/@my-app/3000/', 'fixed');
+});
+
+test('index.html だけのフォルダーは静的サイトになり、絶対パスも届く', async () => {
+  await save({
+    'index.html': '<!doctype html><link rel=stylesheet href="/css/a.css"><h1>top</h1><a href="/about/?q=1">about</a><script type=module src="/main.js"></script>',
+    'css/a.css': 'h1 { background: url(/img/a.svg); color: rgb(1, 2, 3); }',
+    'img/a.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    'main.js': 'document.title = (await (await fetch("/data.json")).json()).title;',
+    'data.json': '{"title":"loaded"}',
+    'about/index.html': '<h1>about page</h1>',
+  });
+  await type('open');
+  await printed(':8080');
+  const site = await context.newPage();
+  const bad = [];
+  site.on('response', (response) => { if (response.status() >= 400 && !response.url().endsWith('favicon.ico')) bad.push(response.url()); });
+  const image = site.waitForResponse((response) => response.url().endsWith('/img/a.svg'));
+  await site.goto(`${origin}/@my-app/8080/`);
+  await site.waitForFunction(() => document.title === 'loaded');
+  assert.equal(await site.locator('h1').evaluate((e) => getComputedStyle(e).color), 'rgb(1, 2, 3)');
+  assert.equal((await image).status(), 200);
+  await site.getByRole('link').click();
+  await site.getByText('about page').waitFor();
+  assert.equal(site.url(), `${origin}/@my-app/8080/about/?q=1`);
+  assert.deepEqual(bad, []);
+});
+
+test('開き直しても監視が続き、止まっている間の変更も反映される', async () => {
+  await save({ 'server.js': SERVER('one'), 'lib/greet.js': GREET });
+  await type('open');
+  await responds('/@my-app/3000/', 'hello one');
+  await type('stop my-app');
+  await page.locator('.flow-node.stopped').waitFor();
+  await save({ 'server.js': SERVER('while stopped') });
+  await type('start my-app');
+  await responds('/@my-app/3000/', 'hello while stopped');
+  await open();
+  await save({ 'server.js': SERVER('after reload') });
+  await responds('/@my-app/3000/', 'hello after reload');
+  // 同じフォルダーをもう一度開いても、コンテナは増えない
+  await type('open');
+  await printed('監視しています');
+  assert.equal(await page.locator('.flow-node').filter({ hasText: 'my-app' }).count(), 1);
+  // 消した後なら、作り直せる
+  await type('rm -f my-app');
+  await page.locator('.flow-node').filter({ hasText: 'my-app' }).waitFor({ state: 'detached' });
+  await type('open');
+  await printed('my-app を起動しました');
+});
+
+test('許可が切れていたら知らせ、openで再開できる', async () => {
+  await save({ 'server.js': SERVER('one'), 'lib/greet.js': GREET });
+  await type('open');
+  await responds('/@my-app/3000/', 'hello one');
+  await page.addInitScript(() => { FileSystemHandle.prototype.queryPermission = async () => 'prompt'; });
+  await open();
+  await printed('open my-app で再開できます');
+  assert.equal(await get('/@my-app/3000/'), 'hello one');
+  await save({ 'server.js': SERVER('two') });
+  await type('open my-app');
+  await responds('/@my-app/3000/', 'hello two');
+  await type('open web');
+  await printed('フォルダーから作ったコンテナではありません', 'error');
+});
+
+test('動かせないフォルダーは、理由を伝えて何も作らない', async () => {
+  await save({ 'README.md': '' });
+  await type('open');
+  await printed('動かすものが見つかりません', 'error');
+  assert.equal(await page.locator('.flow-node').count(), 4);
+});
+
+test('FileSystemObserver がなくても、定期的に調べて反映する', async () => {
+  await page.addInitScript(() => { delete window.FileSystemObserver; });
+  await open();
+  await save({ 'server.js': SERVER('one'), 'lib/greet.js': GREET });
+  await type('open');
+  await responds('/@my-app/3000/', 'hello one');
+  await save({ 'server.js': SERVER('two') });
+  await responds('/@my-app/3000/', 'hello two');
+});

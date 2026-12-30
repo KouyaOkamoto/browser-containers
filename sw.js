@@ -5,7 +5,7 @@ import { listAlive } from './src/core/locks.js';
 import { IdbStore } from './src/core/store-idb.js';
 
 const TIMEOUT = 10_000;
-const SCOPE_PATH = new URL('./', self.location.href).pathname;
+const SCOPE = new URL('./', self.location.href);
 const SERVER = /^@([a-z0-9][a-z0-9_.-]*)\/(\d+)(\/.*)?$/;
 // コンテナの中のターミナルから送るときに、送信元の名前を伝えるヘッダー
 const SENDER_HEADER = 'x-container-from';
@@ -30,8 +30,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
   // fetch("/@api/...") のような絶対パスは、サブパスで配信していても受け付ける
-  const path = url.pathname.startsWith(SCOPE_PATH + '@')
-    ? url.pathname.slice(SCOPE_PATH.length)
+  const path = url.pathname.startsWith(SCOPE.pathname + '@')
+    ? url.pathname.slice(SCOPE.pathname.length)
     : url.pathname.slice(1);
   const source = SOURCE.exec(path);
   if (source) return event.respondWith(readSource(source[1], decodeURIComponent(source[2])));
@@ -39,8 +39,30 @@ self.addEventListener('fetch', (event) => {
   if (server) {
     const [, name, port, rest = '/'] = server;
     event.respondWith(forward(event, name, Number(port), rest + url.search));
+    return;
+  }
+
+  // コンテナの画面の中の /style.css や /about のような絶対パスを、そのコンテナに届ける
+  if (event.request.mode === 'navigate') {
+    const page = containerPage(event.request.referrer);
+    // 307ならフォームの送信内容も引き継がれる
+    if (page) event.respondWith(Response.redirect(new URL(`@${page.name}/${page.port}${url.pathname}${url.search}`, SCOPE), 307));
+  } else if (event.clientId) {
+    event.respondWith(fetchAsset(event, url));
   }
 });
+
+/** URLがコンテナの画面なら { name, port } を返す。 */
+function containerPage(href) {
+  if (!href?.startsWith(SCOPE.href)) return undefined;
+  const match = SERVER.exec(new URL(href).pathname.slice(SCOPE.pathname.length));
+  return match ? { name: match[1], port: Number(match[2]) } : undefined;
+}
+
+async function fetchAsset(event, url) {
+  const page = containerPage((await self.clients.get(event.clientId))?.url);
+  return page ? forward(event, page.name, page.port, url.pathname + url.search) : fetch(event.request);
+}
 
 const failure = (status, code, message) => new Response(`${message}\n`, {
   status,
@@ -119,7 +141,9 @@ async function readSource(containerId, path) {
   if (!reply || reply.error) {
     return failure(404, 'source', reply?.error?.message ?? 'コンテナが応答しません');
   }
+  // import data from './x.json' with { type: 'json' } のために、JSONだけは区別する
+  const type = path.endsWith('.json') ? 'application/json' : 'text/javascript; charset=utf-8';
   return new Response(reply.body, {
-    headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': type, 'cache-control': 'no-store' },
   });
 }

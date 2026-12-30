@@ -1,4 +1,5 @@
 import { ContainerError } from '../core/errors.js';
+import { pickName } from '../core/names.js';
 import { ContainerShell } from './container-shell.js';
 import { curl } from './curl.js';
 import { parseOptions, tokenize, usage } from './parse.js';
@@ -8,18 +9,20 @@ const UNSUPPORTED = {
   build: 'イメージの定義は images/index.js に書きます。動いているコンテナから作るなら commit を使ってください',
   pull: 'イメージの配布元（レジストリ）はありません。使えるイメージは images で見られます',
   push: 'イメージの配布元（レジストリ）はありません',
-  logs: 'ログの保存はありません。manager.html を開いている間のイベントは、そこで見られます',
   rmi: 'イメージの削除にはまだ対応していません',
   network: 'ネットワークを作らなくても、すべてのコンテナが名前で通信できます',
-  volume: 'ボリュームはありません。データはコンテナの書き込み層に残ります',
+  volume: 'ボリュームはありません。データはコンテナの書き込み層に残ります。手元のフォルダーは open で読み込めます',
   compose: '複数のコンテナをまとめて起動する機能はありません',
 };
 
 const HELP = `使えるコマンド（先頭に docker を付けても動きます）
+  open                           手元のフォルダーを選んで、コンテナにする
+  open コンテナ                  フォルダーの監視を再開する
   ps [-a]                        実行中のコンテナ（-a で停止中も）
   images                         イメージの一覧
   run [--name 名前] イメージ     コンテナを作って起動する
-  stop / start コンテナ          止める / もう一度動かす
+  stop / start / restart コンテナ
+  logs コンテナ                  サーバーの記録（このページを開いてからの分）
   rm [-f] コンテナ               削除する（-f で実行中でも）
   commit コンテナ 新イメージ     書き込み層をレイヤーとして固める
   exec コンテナ コマンド         コンテナの中で1つだけ実行する
@@ -42,16 +45,22 @@ export class HostShell {
   #engine;
   #start;
   #attach;
+  #openFolder;
+  #logs;
   #fetch;
 
   /**
    * @param start 指定したIDのコンテナを起動する関数。どこで動かすかは呼び出し側が決める
    * @param attach コンテナの中のターミナルを開く関数
+   * @param openFolder フォルダーを開く関数。コンテナを渡すと、その監視を再開する
+   * @param logs コンテナ名から、サーバーの記録を文字列で返す関数
    */
-  constructor({ engine, start, attach, fetch = (...args) => globalThis.fetch(...args) }) {
+  constructor({ engine, start, attach, openFolder, logs, fetch = (...args) => globalThis.fetch(...args) }) {
     this.#engine = engine;
     this.#start = start;
     this.#attach = attach;
+    this.#openFolder = openFolder;
+    this.#logs = logs;
     this.#fetch = fetch;
   }
 
@@ -85,6 +94,18 @@ export class HostShell {
       run: () => this.#run(args),
       start: () => this.#each(args, 'start コンテナ', (c) => (c.running ? undefined : this.#start(c.id))),
       stop: () => this.#each(args, 'stop コンテナ', (c) => this.#engine.stop(c.id)),
+      restart: () => this.#each(args, 'restart コンテナ', async (c) => {
+        await this.#engine.stop(c.id);
+        await this.#start(c.id);
+      }),
+      open: async () => {
+        if (args.length > 1) throw usage('open [コンテナ]');
+        return this.#openFolder(args.length ? await this.#find(args[0]) : undefined);
+      },
+      logs: async () => {
+        if (args.length !== 1) throw usage('logs コンテナ');
+        return this.#logs((await this.#find(args[0])).name) || '（まだ記録がありません）';
+      },
       rm: () => this.#rm(args),
       commit: () => this.#commit(args),
       exec: () => this.#exec(args),
@@ -139,6 +160,9 @@ export class HostShell {
     if (args.some((a) => /^(-p|--publish)/.test(a))) {
       throw new ContainerError('EUSAGE', '-p は要りません。どのポートも http://コンテナ:ポート/ で呼べます');
     }
+    if (args.some((a) => /^(-v|--volume|--mount)/.test(a))) {
+      throw new ContainerError('EUSAGE', '-v はありません。手元のフォルダーは open で読み込めます');
+    }
     const { options, rest: [image, ...command] } = parseOptions(args, {
       flags: ['-d', '--detach'], values: ['--name'],
     });
@@ -146,18 +170,10 @@ export class HostShell {
     if (command.length) {
       throw new ContainerError('EUSAGE', '起動するサーバーはイメージで決まっています。名前は --name をイメージより前に付けてください');
     }
-    const name = options['--name'] ?? await this.#unusedName(image);
+    const name = options['--name'] ?? pickName(image, (await this.#engine.ps()).map((c) => c.name));
     const container = await this.#engine.create({ name, image });
     await this.#start(container.id);
     return `${container.id}（${name}）`;
-  }
-
-  async #unusedName(image) {
-    const used = new Set((await this.#engine.ps()).map((c) => c.name));
-    const base = image.toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '') || 'container';
-    let name = base;
-    for (let i = 2; used.has(name); i++) name = `${base}-${i}`;
-    return name;
   }
 
   async #rm(args) {
