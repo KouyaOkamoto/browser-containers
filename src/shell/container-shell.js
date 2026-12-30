@@ -7,6 +7,7 @@ import { parseOptions, tokenize, usage } from './parse.js';
 const HELP = `使えるコマンド
   ls [-l] [パス]   cat パス   cd [パス]   pwd
   rm [-r] パス     mkdir [-p] パス
+  edit [パス]      別タブのエディターで開く
   echo 文字        結果は > パス で書き込み、>> パス で追記できる
   curl [-i] [-X メソッド] [-d 本文] http://コンテナ:ポート/パス
                    localhost はこのコンテナ自身を指す
@@ -21,12 +22,15 @@ export class ContainerShell {
   #engine;
   #container;
   #fetch;
+  #openEditor;
   #cwd;
 
-  constructor({ engine, container, fetch = (...args) => globalThis.fetch(...args) }) {
+  /** @param openEditor エディターを別タブで開く関数 (container, { folder, file }) */
+  constructor({ engine, container, openEditor, fetch = (...args) => globalThis.fetch(...args) }) {
     this.#engine = engine;
     this.#container = container;
     this.#cwd = container.workdir ?? '/';
+    this.#openEditor = openEditor;
     this.#fetch = fetch;
   }
 
@@ -101,6 +105,16 @@ export class ContainerShell {
         for (const path of rest) {
           await this.#fs('mkdir', this.#resolve(path), { recursive: Boolean(options['-p']) });
         }
+        return '';
+      }
+      case 'edit': {
+        if (args.length > 1) throw usage('edit [パス]');
+        const target = this.#resolve(args[0] ?? '.');
+        const isDir = (await this.#fs('stat', target)).type === 'dir';
+        // ファイルだけを開くときも、一覧にはプロジェクト全体を出す
+        const home = this.#container.workdir ?? '/';
+        const isInside = home === '/' || target.startsWith(`${home}/`);
+        this.#openEditor(this.#container, isDir ? { folder: target } : { folder: isInside ? home : '/', file: target });
         return '';
       }
       case 'echo':

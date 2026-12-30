@@ -43,11 +43,18 @@ function record({ type, container, port, message }) {
   if (type === 'server.error') notifyError(`${container}${port ? `:${port}` : ''} ${text}`);
 }
 
+function openEditor({ id }, { folder, file }) {
+  const url = new URL(appUrl('edit.html'), location.href);
+  url.search = new URLSearchParams({ container: id, folder, ...(file && { file }) });
+  // noopener で別プロセスにして、エディターの重さをこの画面に影響させない
+  window.open(url, '_blank', 'noopener');
+}
+
 /** コンテナの中に入ったタブを開く。 */
 function attach(container) {
   terminal.open(container.id, {
     label: container.name,
-    createShell: () => new ContainerShell({ engine, container }),
+    createShell: () => new ContainerShell({ engine, container, openEditor }),
   });
   syncTabs();
 }
@@ -125,6 +132,7 @@ const ready = (async () => {
     engine,
     start,
     attach,
+    openEditor,
     openFolder: (container) => (container ? folders.reopen(container) : folders.open()),
     logs: (name) => logs.get(name)?.join('\n'),
   });
