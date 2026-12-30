@@ -8,7 +8,7 @@ import { ContainerShell } from '../src/shell/container-shell.js';
 import { HostShell } from '../src/shell/host-shell.js';
 import { tokenize } from '../src/shell/parse.js';
 
-let shell, inside, containers, requests, attached;
+let shell, inside, containers, requests, attached, edited;
 
 // ファイルシステムは本物、コンテナの管理と通信は記録だけの代役を使う
 beforeEach(async () => {
@@ -39,7 +39,10 @@ beforeEach(async () => {
     requests.push([url, method, body, headers['x-container-from']]);
     return new Response('body', { status: 201 });
   };
+  edited = [];
+  const openEditor = ({ name }, target) => edited.push([name, target]);
   shell = new HostShell({
+    openEditor,
     engine,
     start: async (id) => { byId(id).running = true; },
     attach: ({ name }) => attached.push(name),
@@ -47,7 +50,7 @@ beforeEach(async () => {
     logs: (name) => (name === 'api' ? ':3000 hi' : undefined),
     fetch,
   });
-  inside = new ContainerShell({ engine, container: containers[0], fetch });
+  inside = new ContainerShell({ engine, container: containers[0], openEditor, fetch });
 });
 
 const ok = async (line, target = shell) => {
@@ -159,4 +162,15 @@ test('restart、logs、open', async () => {
   assert.equal(await ok('open'), 'open:undefined');
   assert.equal(await ok('open api'), 'open:api');
   await fails('run -v .:/app api', /open/);
+});
+
+test('edit で、開く場所とファイルを決める', async () => {
+  await ok('edit api');
+  await ok('edit api /etc');
+  await ok('edit api etc/motd');
+  await ok('edit', inside);
+  assert.deepEqual(edited.map(([name, { folder, file }]) => [name, folder, file]), [
+    ['api', '/', undefined], ['api', '/etc', undefined], ['api', '/', '/etc/motd'], ['api', '/', undefined]]);
+  assert.equal((await shell.run('edit')).ok, false);
+  assert.equal((await shell.run('edit api /none')).ok, false);
 });

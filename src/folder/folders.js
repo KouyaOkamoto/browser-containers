@@ -8,7 +8,8 @@ import { readManifest, syncPackages } from '../npm/packages.js';
 import { containerProject, draftProject } from '../npm/project.js';
 import { LinkStore } from './link-store.js';
 import { APP_DIR, CONFIG, readProject } from './project.js';
-import { diffFiles, readBytes, scanFolder, stampOf } from './scan.js';
+import { diffFiles, readBytes, sameBytes, scanFolder, stampOf } from './scan.js';
+import { serveSync } from './sync-request.js';
 import { watchFolder } from './watch.js';
 
 const READ = { mode: 'read' };
@@ -37,6 +38,7 @@ export class Folders {
     folders.#start = start;
     folders.#notify = notify;
     folders.#store = await LinkStore.open();
+    serveSync((id) => folders.#findSync(id));
     return folders;
   }
 
@@ -117,6 +119,17 @@ export class Folders {
     }
   }
 
+  /** エディターが手元に保存したときに呼ばれる。止まっていた監視は、許可があれば再開する。 */
+  async #findSync(id) {
+    if (!this.#watching.has(id)) {
+      const link = await this.#store.get(id);
+      const container = (await this.#engine.ps()).find((c) => c.id === id);
+      if (!link || !container?.running || await link.handle.queryPermission(READ) !== 'granted') return undefined;
+      if (!await this.#watch(container)) return undefined;
+    }
+    return this.#watching.get(id)?.sync;
+  }
+
   /** @returns 別のタブが監視していて、始められなければ false */
   async #watch({ id, name }) {
     if (this.#watching.has(id)) return true;
@@ -176,13 +189,14 @@ export class Folders {
     }
     for (const path of changed) {
       const body = await readBytes(files.get(path));
-      if (await fs('exists', path) && (await fs('stat', path)).type === 'dir') {
-        await fs('rm', path, { recursive: true });
+      if (await fs('exists', path)) {
+        if ((await fs('stat', path)).type === 'dir') await fs('rm', path, { recursive: true });
+        else if (sameBytes(await fs('readFile', path), body)) continue;
       }
       await this.#engine.fs(id, 'mkdir', parentOf(`${APP_DIR}/${path}`), { recursive: true });
       await fs('writeFile', path, body);
     }
-    await this.#store.put({ ...link, stamps: stampsOf(files) });
+    await this.#store.update(id, { stamps: stampsOf(files) });
     if ([...changed, ...removed].some((path) => isModule(path) || /\.html$|^(package|tsconfig)\.json$/.test(path))) {
       const isStatic = Object.values((await this.#engine.ps()).find((c) => c.id === id)?.servers ?? {}).includes('/lib/static.js');
       await this.#installPackages(name, containerProject(this.#engine, id, APP_DIR), isStatic);

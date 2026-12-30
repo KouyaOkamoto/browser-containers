@@ -1,0 +1,10 @@
+{
+  "name": "container-files",
+  "displayName": "コンテナのファイル",
+  "publisher": "browser-containers",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.91.0" },
+  "browser": "./extension.js",
+  "activationEvents": ["onFileSystem:container", "onSearch:container"],
+  "enabledApiProposals": ["fileSearchProvider", "textSearchProvider"]
+}

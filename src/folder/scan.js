@@ -4,7 +4,7 @@ const MAX_FILES = 2000;
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /** .env のような秘密を含みうるものや、数の多いものは取り込まない。 */
-const ignored = (name) => name.startsWith('.') || name === 'node_modules';
+export const isIgnored = (name) => name.startsWith('.') || name === 'node_modules';
 
 /** フォルダーの中のファイルを Map(相対パス → File) で返す。 */
 export async function scanFolder(directory) {
@@ -12,7 +12,7 @@ export async function scanFolder(directory) {
   let bytes = 0;
   async function walk(handle, prefix) {
     for await (const [name, child] of handle.entries()) {
-      if (ignored(name)) continue;
+      if (isIgnored(name)) continue;
       const path = prefix + name;
       if (child.kind === 'directory') {
         await walk(child, `${path}/`);
@@ -32,6 +32,8 @@ export async function scanFolder(directory) {
 }
 
 export const readBytes = async (file) => new Uint8Array(await file.arrayBuffer());
+
+export const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 /** 変更の検出に使う目印。 */
 export const stampOf = (file) => `${file.lastModified}:${file.size}`;

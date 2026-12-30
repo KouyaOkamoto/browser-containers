@@ -18,6 +18,7 @@ const UNSUPPORTED = {
 const HELP = `使えるコマンド（先頭に docker を付けても動きます）
   open                           手元のフォルダーを選んで、コンテナにする
   open コンテナ                  フォルダーの監視を再開する
+  edit コンテナ [パス]           中のファイルを、別タブのエディターで開く
   ps [-a]                        実行中のコンテナ（-a で停止中も）
   images                         イメージの一覧
   run [--name 名前] イメージ     コンテナを作って起動する
@@ -47,6 +48,7 @@ export class HostShell {
   #attach;
   #openFolder;
   #logs;
+  #openEditor;
   #fetch;
 
   /**
@@ -54,13 +56,15 @@ export class HostShell {
    * @param attach コンテナの中のターミナルを開く関数
    * @param openFolder フォルダーを開く関数。コンテナを渡すと、その監視を再開する
    * @param logs コンテナ名から、サーバーの記録を文字列で返す関数
+   * @param openEditor エディターを別タブで開く関数 (container, { folder, file })
    */
-  constructor({ engine, start, attach, openFolder, logs, fetch = (...args) => globalThis.fetch(...args) }) {
+  constructor({ engine, start, attach, openFolder, logs, openEditor, fetch = (...args) => globalThis.fetch(...args) }) {
     this.#engine = engine;
     this.#start = start;
     this.#attach = attach;
     this.#openFolder = openFolder;
     this.#logs = logs;
+    this.#openEditor = openEditor;
     this.#fetch = fetch;
   }
 
@@ -102,6 +106,10 @@ export class HostShell {
         if (args.length > 1) throw usage('open [コンテナ]');
         return this.#openFolder(args.length ? await this.#find(args[0]) : undefined);
       },
+      edit: async () => {
+        if (!args.length || args.length > 2) throw usage('edit コンテナ [パス]');
+        return this.#shellIn(await this.#find(args[0])).execute('edit', args.slice(1));
+      },
       logs: async () => {
         if (args.length !== 1) throw usage('logs コンテナ');
         return this.#logs((await this.#find(args[0])).name) || '（まだ記録がありません）';
@@ -117,6 +125,10 @@ export class HostShell {
       throw new ContainerError('ENOCMD', `${name} はコンテナの中で実行します。図のコンテナを押すと、中に入れます`);
     }
     throw new ContainerError('ENOCMD', `コマンドがありません: ${name}（help で一覧を見られます）`);
+  }
+
+  #shellIn(container) {
+    return new ContainerShell({ engine: this.#engine, container, openEditor: this.#openEditor, fetch: this.#fetch });
   }
 
   /** 名前か、IDの先頭の一部で探す。 */
@@ -203,7 +215,7 @@ export class HostShell {
       this.#attach(container);
       return '';
     }
-    const shell = new ContainerShell({ engine: this.#engine, container, fetch: this.#fetch });
+    const shell = this.#shellIn(container);
     if (command !== 'sh') return shell.execute(command, rest);
     if (rest[0] !== '-c' || rest.length !== 2) throw usage('exec コンテナ sh -c "コマンド"');
     return shell.evaluate(rest[1]);

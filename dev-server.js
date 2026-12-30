@@ -9,7 +9,14 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
 };
+
+// エディターの型の補完は、クロスオリジン分離されたページでだけ、ファイルをまたいで動く
+const ISOLATED = /^\/(edit\.html$|src\/editor\/|node_modules\/vscode-web\/)/;
 
 export function startServer(port = 0) {
   const server = createServer(async (request, response) => {
@@ -24,6 +31,10 @@ export function startServer(port = 0) {
       response.writeHead(200, {
         'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
         'cache-control': 'no-store',
+        ...(ISOLATED.test(relative) && {
+          'cross-origin-opener-policy': 'same-origin',
+          'cross-origin-embedder-policy': 'require-corp',
+        }),
       });
       response.end(body);
     } catch {
