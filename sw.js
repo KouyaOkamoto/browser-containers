@@ -7,6 +7,8 @@ import { IdbStore } from './src/core/store-idb.js';
 const TIMEOUT = 10_000;
 const SCOPE_PATH = new URL('./', self.location.href).pathname;
 const SERVER = /^@([a-z0-9][a-z0-9_.-]*)\/(\d+)(\/.*)?$/;
+// コンテナの中のターミナルから送るときに、送信元の名前を伝えるヘッダー
+const SENDER_HEADER = 'x-container-from';
 // サーバーのソースを、コンテナのファイルシステムから import するための内部用の経路
 const SOURCE = /^@@fs\/([0-9a-f]+)(\/.*)$/;
 
@@ -60,7 +62,7 @@ function ask(client, message, transfer = []) {
   });
 }
 
-/** 送信元。コンテナのサーバーなら「web:8080」、ページや管理画面なら「browser」。 */
+/** 送信元。コンテナのサーバーなら「web:8080」、コンテナのターミナルなら「web」、ページや管理画面なら「browser」。 */
 async function describeSender(clientId) {
   // ページを開く通信では clientId が空文字になる
   const client = clientId ? await self.clients.get(clientId) : undefined;
@@ -74,7 +76,7 @@ async function forward({ request, clientId }, name, port, path) {
   // id で、同時に流れるリクエストとレスポンスの対応を取れる
   const target = {
     id: crypto.randomUUID(),
-    from: await describeSender(clientId),
+    from: request.headers.get(SENDER_HEADER) ?? await describeSender(clientId),
     container: name,
     port,
     method: request.method,
@@ -104,7 +106,7 @@ async function dispatch(request, name, port, path) {
     type: 'request',
     id: container.id,
     port,
-    request: { method: request.method, path, headers: [...request.headers], body },
+    request: { method: request.method, path, headers: [...request.headers].filter(([key]) => key !== SENDER_HEADER), body },
   }, body ? [body] : []);
   if (!reply) return failure(504, 'timeout', `${name}:${port} が${TIMEOUT / 1000}秒以内に応答しません`);
   if (reply.error) return failure(502, reply.error.code, reply.error.message);

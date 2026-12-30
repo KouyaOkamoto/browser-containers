@@ -25,14 +25,17 @@ const shorten = (name) => (name.length > MAX_TITLE ? `${name.slice(0, MAX_TITLE 
  */
 export class FlowDiagram {
   #root;
+  #onOpen;
   #layout;
   #nodes = new Map();
   #token;
   #queue = [];
   #playing = false;
 
-  constructor(root) {
+  /** @param onOpen 箱が押されたときに呼ばれる。ブラウザなら 'browser'、コンテナなら名前を渡す */
+  constructor(root, onOpen) {
     this.#root = root;
+    this.#onOpen = onOpen;
     this.#token = svg('g', { class: 'flow-token', visibility: 'hidden' },
       svg('rect', { x: -28, y: -12, width: 56, height: 24, rx: 12 }), svg('text', { y: 4 }));
   }
@@ -64,9 +67,7 @@ export class FlowDiagram {
     const groups = boxes.map((box) => {
       const { x, y, title, ports } = box;
       const node = svg('g', { class: 'flow-node', transform: `translate(${x} ${y})` },
-        svg('rect', { x: -65, y: -30, width: 130, height: 60, rx: 8 }),
-        svg('text', { y: ports.length ? -3 : 5, class: 'flow-title' }, shorten(title)),
-        svg('title', {}, title),
+        this.#body(box),
         svg('g', { class: 'flow-port' }, ...ports.map(({ port, href }, i) => svg('a', {
           href, target: '_blank', rel: 'noopener', transform: `translate(${(i - (ports.length - 1) / 2) * 44} 17)`,
         }, svg('text', {}, `:${port}`)))));
@@ -77,6 +78,26 @@ export class FlowDiagram {
     this.#root.replaceChildren(svg('svg', {
       viewBox: `0 0 660 ${height}`, role: 'group', 'aria-label': 'ブラウザとコンテナの間の通信',
     }, ...lines, this.#token, ...groups));
+  }
+
+  /** 箱の本体。ポートのリンクとは別に押せるよう、分けておく。 */
+  #body({ id, title, ports }) {
+    const shapes = [
+      svg('title', {}, title),
+      svg('rect', { x: -65, y: -30, width: 130, height: 60, rx: 8 }),
+      svg('text', { y: ports.length ? -3 : 5, class: 'flow-title' }, shorten(title)),
+    ];
+    if (id === GATEWAY.id) return svg('g', {}, ...shapes);
+    const body = svg('g', {
+      class: 'flow-open', role: 'button', tabindex: 0, 'aria-label': `${title} のターミナルを開く`,
+    }, ...shapes);
+    body.onclick = () => this.#onOpen(id);
+    body.onkeydown = (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      this.#onOpen(id);
+    };
+    return body;
   }
 
   push(event) {

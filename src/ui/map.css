@@ -11,6 +11,9 @@ body { display: flex; flex-direction: column; height: 100dvh; background: var(--
 #map text { text-anchor: middle; fill: currentColor; }
 .flow-line { stroke: var(--line); stroke-width: 2; }
 .flow-node rect { fill: var(--surface); stroke: #8888; }
+.flow-open { cursor: pointer; outline: 0; }
+.flow-open:hover rect, .flow-open:focus-visible rect { stroke: var(--blue); }
+.flow-open:focus-visible rect { stroke-width: 2.5; }
 .flow-node.active rect { stroke: var(--blue); stroke-width: 2.5; }
 .flow-node.stopped rect { stroke-dasharray: 5 4; fill: var(--page); }
 .flow-node.stopped text { opacity: .5; }
@@ -23,13 +26,29 @@ body { display: flex; flex-direction: column; height: 100dvh; background: var(--
 .flow-token.failed rect { fill: var(--bad); }
 #map .flow-token text { fill: var(--page); font-weight: 600; font-size: 12px; }
 
-#terminal { border-top: 1px solid var(--line); font: 14px/1.6 ui-monospace, monospace; }
-#terminal-panel { position: relative; border-bottom: 1px solid var(--line); }
-#terminal-output { max-height: 40dvh; overflow-y: auto; padding: .6rem 3rem .6rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-#terminal-output .command { font-weight: 600; }
-#terminal-output .command:not(:first-child) { margin-top: .5rem; }
-#terminal-output .error { color: var(--bad); }
-#terminal-close { position: absolute; top: .4rem; right: 1rem; border: 0; background: none; font-size: 1.2rem; cursor: pointer; }
-#terminal-form { flex-wrap: nowrap; padding: 0 1rem; }
-#terminal-form input { flex: 1; min-width: 0; padding: .8rem 0; border: 0; outline: 0; background: none; }
-#terminal-form:focus-within label { color: var(--blue); font-weight: 700; }
+#terminal {
+  position: relative; display: flex; flex-direction: column; box-sizing: border-box;
+  height: clamp(6rem, var(--terminal-height, 14rem), 100dvh - 9rem);
+  border-top: 1px solid var(--line); font: 14px/1.6 ui-monospace, monospace;
+}
+/* 線は細いまま、つかめる幅だけ広げる */
+#terminal-resize { position: absolute; inset: -5px 0 auto; height: 10px; cursor: row-resize; touch-action: none; }
+#terminal-resize:hover, #terminal-resize:focus-visible, #terminal-resize:active {
+  background: linear-gradient(var(--blue), var(--blue)) center / 100% 3px no-repeat; outline: 0;
+}
+
+#terminal-tabs { display: flex; flex: none; overflow-x: auto; background: var(--surface); border-bottom: 1px solid var(--line); }
+.terminal-tab { display: flex; flex: none; align-items: center; border-right: 1px solid var(--line); }
+.terminal-tab button { border: 0; background: none; color: inherit; cursor: pointer; padding: .3rem .4rem; }
+.terminal-tab [role=tab] { padding-inline: .9rem; }
+.terminal-tab [role=tab]:not(:last-child) { padding-right: .3rem; }
+.terminal-tab.selected { background: var(--page); box-shadow: inset 0 2px var(--blue); }
+.terminal-tab.stopped [role=tab] { opacity: .5; }
+
+.terminal-session { flex: 1; min-height: 0; overflow-y: auto; padding: .5rem 1rem; cursor: text; }
+.terminal-output { white-space: pre-wrap; overflow-wrap: anywhere; }
+.terminal-output .command { font-weight: 600; }
+.terminal-output .error { color: var(--bad); }
+.terminal-session form { flex-wrap: nowrap; gap: 1ch; }
+.terminal-prompt { flex: none; color: var(--blue); font-weight: 600; }
+.terminal-session input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; }

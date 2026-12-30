@@ -1,0 +1,127 @@
+import { ContainerError } from '../core/errors.js';
+import { normalizePath } from '../core/overlay-fs.js';
+import { curl } from './curl.js';
+import { parseOptions, tokenize, usage } from './parse.js';
+
+const HELP = `使えるコマンド
+  ls [-l] [パス]   cat パス   cd [パス]   pwd
+  rm [-r] パス     mkdir [-p] パス
+  echo 文字        結果は > パス で書き込み、>> パス で追記できる
+  curl [-i] [-X メソッド] [-d 本文] http://コンテナ:ポート/パス
+                   localhost はこのコンテナ自身を指す
+  clear            表示を消す
+  exit             このタブを閉じる`;
+
+const HOST_COMMANDS = ['docker', 'ps', 'images', 'run', 'start', 'stop', 'commit', 'exec'];
+
+/** コンテナの中のターミナル。現在のディレクトリを持つ。 */
+export class ContainerShell {
+  #engine;
+  #container;
+  #fetch;
+  #cwd = '/';
+
+  constructor({ engine, container, fetch = (...args) => globalThis.fetch(...args) }) {
+    this.#engine = engine;
+    this.#container = container;
+    this.#fetch = fetch;
+  }
+
+  get prompt() { return `${this.#container.name}:${this.#cwd}$`; }
+
+  /** @returns {Promise<{ ok: boolean, output: string, exit?: boolean }>} */
+  async run(line) {
+    if (line.trim() === 'exit') return { ok: true, output: '', exit: true };
+    try {
+      return { ok: true, output: await this.evaluate(line) };
+    } catch (error) {
+      return { ok: false, output: error.message };
+    }
+  }
+
+  /** 1行を解釈して実行する。使える記号は、最後の「> パス」と「>> パス」だけ。 */
+  async evaluate(line) {
+    const tokens = tokenize(line);
+    if (!tokens.length) return '';
+    const at = tokens.findIndex((token) => typeof token !== 'string');
+    if (at === -1) return this.execute(tokens[0], tokens.slice(1));
+    const { op } = tokens[at];
+    const [target, extra] = tokens.slice(at + 1);
+    if (!['>', '>>'].includes(op) || at === 0 || typeof target !== 'string' || extra !== undefined) {
+      throw new ContainerError('ESYNTAX', '使える記号は、最後の「> パス」か「>> パス」だけです');
+    }
+    const output = await this.execute(tokens[0], tokens.slice(1, at));
+    await this.#fs(op === '>' ? 'writeFile' : 'appendFile', this.#resolve(target), output);
+    return '';
+  }
+
+  #fs(method, ...args) { return this.#engine.fs(this.#container.id, method, ...args); }
+
+  #resolve(path) { return normalizePath(path.startsWith('/') ? path : `${this.#cwd}/${path}`); }
+
+  async execute(command, args) {
+    switch (command) {
+      case 'help':
+        return HELP;
+      case 'pwd':
+        return `${this.#cwd}\n`;
+      case 'cd': {
+        const target = this.#resolve(args[0] ?? '/');
+        if ((await this.#fs('stat', target)).type !== 'dir') {
+          throw new ContainerError('ENOTDIR', `ディレクトリではありません: ${target}`);
+        }
+        this.#cwd = target;
+        return '';
+      }
+      case 'ls':
+        return this.#ls(args);
+      case 'cat': {
+        const { rest } = parseOptions(args);
+        if (!rest.length) throw usage('cat パス');
+        let output = '';
+        for (const path of rest) output += await this.#fs('readFile', this.#resolve(path), 'utf-8');
+        return output;
+      }
+      case 'rm': {
+        const { options, rest } = parseOptions(args, { flags: ['-r', '-f'] });
+        if (!rest.length) throw usage('rm [-r] パス');
+        for (const path of rest) {
+          const target = this.#resolve(path);
+          if (options['-f'] && !await this.#fs('exists', target)) continue;
+          await this.#fs('rm', target, { recursive: Boolean(options['-r']) });
+        }
+        return '';
+      }
+      case 'mkdir': {
+        const { options, rest } = parseOptions(args, { flags: ['-p'] });
+        if (!rest.length) throw usage('mkdir [-p] パス');
+        for (const path of rest) {
+          await this.#fs('mkdir', this.#resolve(path), { recursive: Boolean(options['-p']) });
+        }
+        return '';
+      }
+      case 'echo':
+        return `${args.join(' ')}\n`;
+      case 'curl':
+        await this.#fs('exists', '/'); // 停止中のコンテナからは送れないようにする
+        return curl(args, { fetch: this.#fetch, from: this.#container.name });
+      default:
+        throw new ContainerError('ENOCMD', HOST_COMMANDS.includes(command)
+          ? `${command} はコンテナの外のコマンドです。「ブラウザ」のターミナルで実行してください`
+          : `コンテナの中に ${command} はありません（help で一覧を見られます）`);
+    }
+  }
+
+  async #ls(args) {
+    const { options, rest: [path = '.'] } = parseOptions(args, { flags: ['-l', '-a'] });
+    const target = this.#resolve(path);
+    const isDir = (await this.#fs('stat', target)).type === 'dir';
+    const names = isDir ? await this.#fs('readdir', target) : [path];
+    if (!options['-l']) return names.join('\n');
+    const lines = await Promise.all(names.map(async (name) => {
+      const { type, size } = await this.#fs('stat', isDir ? normalizePath(`${target}/${name}`) : target);
+      return `${type === 'dir' ? 'd' : '-'} ${String(size).padStart(8)}  ${name}`;
+    }));
+    return lines.join('\n');
+  }
+}

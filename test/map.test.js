@@ -34,15 +34,21 @@ const open = async () => {
   await page.goto(origin);
   await page.locator('html[data-ready=true]').waitFor();
 };
-const input = () => page.getByLabel('コマンド');
+const session = () => page.locator('.terminal-session:not([hidden])');
+const input = () => session().locator('input');
 const type = async (line) => {
   await input().fill(line);
   await input().press('Enter');
 };
 const printed = (text, kind = 'result') => (
-  page.locator(`#terminal-output .${kind}`).filter({ hasText: text }).last().waitFor()
+  session().locator(`.terminal-output .${kind}`).filter({ hasText: text }).last().waitFor()
 );
 const step = (text) => page.locator('#steps li').filter({ hasText: text }).first().waitFor({ state: 'attached' });
+const tab = (name) => page.getByRole('tab', { name, exact: true });
+const enter = async (name) => {
+  await page.getByRole('button', { name: `${name} のターミナルを開く` }).click();
+  await session().getByText(`${name}:/$`).first().waitFor();
+};
 const node = (name) => page.locator('.flow-node').filter({ has: page.locator('text.flow-title').getByText(name, { exact: true }) });
 const running = (name) => page.locator('.flow-node:not(.stopped)').filter({ has: page.locator('text.flow-title').getByText(name, { exact: true }) }).waitFor();
 const stopped = (name) => page.locator('.flow-node.stopped').filter({ has: page.locator('text.flow-title').getByText(name, { exact: true }) }).waitFor();
@@ -57,22 +63,95 @@ async function runInOwnTab(name) {
   return tab;
 }
 
-test('最初は図と入力欄だけが見え、結果は打ったときに出る', async () => {
+test('コンテナを押すと中に入れ、タブごとに状態が分かれる', async () => {
   await open();
-  await running('web');
-  await running('api');
-  const panel = page.locator('#terminal-panel');
-  assert.equal(await panel.isVisible(), false);
+  assert.equal(await page.getByRole('tab').count(), 1);
   await type('ps');
   await printed('CONTAINER ID');
-  await input().press('Escape');
-  assert.equal(await panel.isVisible(), false);
-  await type('exec api cat /none');
-  await printed('ENOENT', 'error');
+  await enter('api');
+  await type('cd app');
+  await type('ls');
+  await printed('users.js');
+  await input().fill('入力の途中');
+  await enter('web');
+  await type('ls app');
+  await printed('index.html');
+  await tab('api').click();
+  await session().locator('.terminal-prompt').getByText('api:/app$').waitFor();
+  assert.equal(await input().inputValue(), '入力の途中');
+  assert.equal(await session().getByText('index.html').count(), 0);
+  // もう一度押しても、タブは増えない
+  await page.getByRole('button', { name: 'web のターミナルを開く' }).click();
+  assert.equal(await page.getByRole('tab').count(), 3);
+  await type('nothing');
+  await printed('nothing はありません', 'error');
   await input().press('ArrowUp');
-  assert.equal(await input().inputValue(), 'exec api cat /none');
-  await page.getByRole('button', { name: '結果を閉じる' }).click();
-  assert.equal(await panel.isVisible(), false);
+  assert.equal(await input().inputValue(), 'nothing');
+  await type('exit');
+  await tab('web').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'api のタブを閉じる' }).click();
+  await printed('CONTAINER ID'); // ブラウザのタブに戻る
+});
+
+test('コンテナの中からの通信は、そのコンテナから出る', async () => {
+  await open();
+  await enter('api');
+  await type('curl http://web:8080/user-count');
+  await printed('{"count":0}');
+  await type('curl http://localhost:3001/');
+  await printed('"port":3001');
+  await step('api → web:8080　GET /user-count');
+  await step('web:8080 → api　200');
+  await step('api → api:3001　GET /');
+});
+
+test('コンテナを止めるとタブに反映され、消すとタブも閉じる', async () => {
+  await open();
+  await enter('api');
+  await tab('ブラウザ').click();
+  await type('stop api');
+  await page.locator('.terminal-tab.stopped').getByText('api').waitFor();
+  await tab('api').click();
+  await type('curl http://web:8080/');
+  await printed('実行中ではありません', 'error');
+  // 停止中に開き直したタブも、停止中と分かる
+  await type('exit');
+  await tab('api').waitFor({ state: 'detached' });
+  await enter('api');
+  await page.locator('.terminal-tab.stopped').getByText('api').waitFor();
+  await tab('ブラウザ').click();
+  await type('start api');
+  await running('api');
+  await type('exec -it api sh');
+  await page.getByRole('tab', { name: 'api', selected: true }).waitFor();
+  await type('ls');
+  await printed('app');
+  await tab('ブラウザ').click();
+  await type('rm -f api');
+  await tab('api').waitFor({ state: 'detached' });
+});
+
+test('境目をドラッグとキーで動かせ、高さを覚える', async () => {
+  await open();
+  const height = () => page.locator('#terminal').evaluate((e) => e.offsetHeight);
+  const separator = page.getByRole('separator');
+  const before = await height();
+  const box = await separator.boundingBox();
+  await page.mouse.move(300, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(300, box.y + box.height / 2 - 120, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await height(), before + 120);
+  await separator.press('ArrowDown');
+  assert.equal(await height(), before + 96);
+  await open();
+  assert.equal(await height(), before + 96);
+  // 端まで動かしても、図とターミナルの両方が残る
+  await separator.focus();
+  for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowUp');
+  assert.ok(await page.locator('#map').evaluate((e) => e.offsetHeight) > 100);
+  for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowDown');
+  assert.ok(await height() >= 90);
 });
 
 test('通信の送信元と、入れ子の順番が分かる', async () => {
@@ -149,13 +228,13 @@ test('開き直すと、動いていたコンテナだけが再開する', async
 });
 
 test('別のタブで動いているコンテナも図に出て、操作できる', async () => {
-  const tab = await runInOwnTab('api');
+  const ownTab = await runInOwnTab('api');
   await open();
   await running('api');
-  assert.equal(tab.isClosed(), false);
+  assert.equal(ownTab.isClosed(), false);
   await type('exec api ls /app');
   await printed('users.js');
-  await Promise.all([tab.waitForEvent('close'), type('stop api')]);
+  await Promise.all([ownTab.waitForEvent('close'), type('stop api')]);
   await stopped('api');
   await type('start api');
   await running('api');
