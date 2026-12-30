@@ -110,5 +110,6 @@ exports.activate = async (context) => {
   }));
 
   const { file } = await vscode.commands.executeCommand('browserContainers.connect');
-  if (file) await vscode.window.showTextDocument(root.with({ path: file }), { preview: false });
+  // ここで待つと、前回のタブの復元（拡張機能の準備が終わるのを待っている）と互いに待ち合って止まる
+  if (file) vscode.window.showTextDocument(root.with({ path: file }), { preview: false });
 };
