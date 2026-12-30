@@ -40,6 +40,18 @@ function createContext({ container, port }) {
   });
 }
 
+const NODE_MODULES = new Set(['assert', 'buffer', 'child_process', 'crypto', 'events', 'fs', 'fs/promises',
+  'http', 'https', 'net', 'os', 'path', 'process', 'stream', 'url', 'util', 'worker_threads', 'zlib']);
+
+/** import に失敗したとき、次に何をすればよいかを添える。 */
+function explain(message) {
+  const specifier = /resolve module specifier ['"]([^'"]+)['"]/.exec(message)?.[1];
+  if (!specifier) return message;
+  if (NODE_MODULES.has(specifier)) return `${message}\n→ Node.jsの標準機能（${specifier}）は使えません`;
+  const name = specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
+  return `${message}\n→ パッケージなら、コンテナの中で npm install ${name} と打つか、package.json の dependencies に書いてください（Node.js専用のものは動きません）`;
+}
+
 async function init(message) {
   try {
     ctx = createContext(message);
@@ -50,7 +62,7 @@ async function init(message) {
     handler = module.default;
     postMessage({ type: 'listening' });
   } catch (error) {
-    postMessage({ type: 'failed', message: String(error?.message ?? error) });
+    postMessage({ type: 'failed', message: explain(String(error?.message ?? error)) });
   }
 }
 

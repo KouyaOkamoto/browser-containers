@@ -2,7 +2,7 @@ import { ContainerError } from './errors.js';
 
 /** WorkerやほかのタブからOverlayFSを呼ぶときに使えるメソッド。 */
 export const FS_METHODS = Object.freeze([
-  'readFile', 'writeFile', 'appendFile', 'mkdir', 'rm', 'readdir', 'stat', 'exists',
+  'readFile', 'writeFile', 'appendFile', 'mkdir', 'rm', 'readdir', 'stat', 'exists', 'listFiles',
 ]);
 
 /** 呼び出しを実行し、postMessageで運べる { value } か { error } にして返す。 */

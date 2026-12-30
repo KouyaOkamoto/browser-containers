@@ -90,3 +90,13 @@
 - 絶対パスの問題を解決した。Service Workerが、コンテナの画面から出た `/style.css` のような通信を、そのコンテナに転送する。`/about` のようなページの移動は `/@名前/ポート/about` に転送する。画面が起動したWorkerの中からの絶対パスは、まだ対象外。
 - 自動テストでは、OSのフォルダー選択画面を操作できないため、ブラウザ内のフォルダー（OPFS）を選んだことにしている。
 - Playwrightの `page.waitForFunction` は、間隔を指定して非同期の関数を渡すと、結果を待たずに通過した。非同期の条件はテスト側で繰り返して確かめる。
+
+## npmパッケージ
+
+- npmのtarballを展開するのではなく、jsDelivrの `+esm`（ESモジュールに変換済み）を使う。CommonJSの変換や、入口の解決を自分で持たずに済む。代わりに、`node_modules` の中身は本物と違い、jsDelivrの変換を信頼することになる。
+- Web Workerではimport mapを使えない。サーバーのソースは、配信するときに `import` の行き先を書き換える（`src/npm/resolve.js`）。静的サイトは、HTMLにimport mapを差し込む。
+- `import` の位置を正しく調べるため、es-module-lexer 3.0.6（MIT）を変更せずに同梱した。
+- 取得するのは、ソースが実際に `import` している指定と、それが依存するものだけ。
+- 依存先のバージョンは、メジャーバージョンが同じなら `dependencies` で入れたものに揃える。reactが2つ入ると壊れるため。
+- `node_modules/.imports.json` が目次になる。入れられないと分かったものも記録し、保存のたびに取りに行かない。
+- 自動テストでは、CDNの代役を使う。hono、zod、nanoid、react、react-dom、htmが実物で動くことは、手動で確認した。

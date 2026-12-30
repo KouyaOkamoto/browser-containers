@@ -244,6 +244,19 @@ export class OverlayFS {
     });
   }
 
+  /** ディレクトリの中のファイルを、下の階層まで含めて絶対パスで返す。 */
+  listFiles(path) {
+    return this.#serialize(() => {
+      const target = normalizePath(path);
+      if (this.#require(target).type !== 'dir') {
+        throw new ContainerError('ENOTDIR', `ディレクトリではありません: ${target}`);
+      }
+      const prefix = target === '/' ? '/' : `${target}/`;
+      return [...new Set([...this.#lower.keys(), ...this.#upper.keys()])]
+        .filter((key) => key.startsWith(prefix) && this.#lookup(key)?.type === 'file').sort();
+    });
+  }
+
   stat(path) {
     return this.#serialize(() => {
       const { type, size = 0, mtime } = this.#require(normalizePath(path));

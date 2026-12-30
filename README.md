@@ -50,8 +50,18 @@ api2:/$ curl http://localhost:3000/motd
 
 - フォルダーは読むだけで、書き込みません。コンテナの中での変更は、フォルダーには戻りません。
 - `.` で始まるファイルと `node_modules` は取り込みません。上限は2000ファイル、50MBです。
-- npmパッケージの名前では `import` できません。使う場合は、事前に1つのファイルへバンドルしてください。
 - `console.log` の内容は `logs コンテナ` で見られます。起動時などのエラーは自動で表示されます。
+
+### npmパッケージを使う
+
+`package.json` の `dependencies` に書くと、起動時と保存時に自動で入ります。`import { Hono } from 'hono'` のように、名前で読み込めます。
+
+コンテナのターミナルでは `npm install パッケージ`、`npm uninstall パッケージ`、`npm ls` が使えます。手元の `package.json` は書き換わりません。
+
+- [jsDelivr](https://www.jsdelivr.com/) がブラウザ向けに変換したものを取得します。入れるときだけ通信し、その後はオフラインでも動きます。
+- `express` のように、Node.jsの機能（`node:net` など）を使うものは動きません。
+- `npm run` などのスクリプト、`devDependencies`、`package-lock.json` には対応していません。バージョンを固定するには、`"4.13.28"` のように書いてください。
+- JSXとTypeScriptは変換しません。
 
 ## コンテナを別々のタブで動かす
 
@@ -88,6 +98,8 @@ npm test
 | `src/engine.js` | create / ps / stop / rm / commit |
 | `src/shell/` | ターミナルのコマンドの解釈。コンテナの外用と中用がある（画面に依存しない） |
 | `src/folder/` | 手元のフォルダーの読み込みと監視 |
+| `src/npm/` | npmパッケージの取得と、`import` の書き換え |
+| `vendor/` | 同梱している外部のコード（es-module-lexer） |
 | `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
 
