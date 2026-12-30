@@ -193,6 +193,19 @@ test('手元のフォルダーは、確認してから変わる。チェック�
   assert.equal(await dialog(editor).count(), 0);
 });
 
+test('前回のタブが復元されるときも、同じファイルを開ける', async () => {
+  let editor = await edit('edit api app/users.js');
+  await opened(editor, 'export default');
+  // VS Codeは、開いているタブを約5秒ごとに記録する
+  await editor.waitForTimeout(6500);
+  await editor.close();
+  const reopened = context.waitForEvent('page');
+  await command('edit api app/users.js');
+  editor = await reopened;
+  await opened(editor, 'export default');
+  await row(editor, 'app').first().waitFor();
+});
+
 test('ファイルをまたいだ補完と、検索が使える', async () => {
   await save({
     'server.ts': "import { greet } from './greet';\nexport default { fetch: () => new Response(greet({ who: 'a' })) };\n",
