@@ -68,6 +68,7 @@ api2:/$ curl http://localhost:3000/motd
 
 - 型の誤りは調べません。エディターの表示か `tsc --noEmit` で確認してください。文法の誤りは、行番号付きで表示されます。
 - `import './App'` のように、拡張子を省けます。
+- 静的サイトでは、`public` フォルダーの中身を直下にあるものとして配信します（`public/icons.svg` は `/icons.svg`）。
 - 静的サイトのコードでは、CSSと画像も `import` できます。CSS Modulesには対応していません。
 - JSXは、指定がなければReactのものとして変換します。変えるには、`tsconfig.json` の `jsxImportSource` に `hono/jsx` や `preact` などを書きます。
 - `namespace`、デコレーター、`tsconfig.json` の `paths`、`import.meta.env` には対応していません。

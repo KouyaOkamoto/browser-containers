@@ -45,14 +45,16 @@ const importedAsset = (path) => javascript(path.endsWith('.css')
 await new Promise((resolve) => { link.onload = link.onerror = resolve; document.head.append(link); });`
   : "export default import.meta.url.split('?')[0];");
 
+const isFile = async (fs, path) => await fs.exists(path) && (await fs.stat(path)).type === 'file';
+
 export default {
   async fetch(request, { fs, log, loadPageModule }) {
     const { pathname, search } = new URL(request.url);
-    let path = `/app${decodeURIComponent(pathname)}`;
-    if (path.endsWith('/')) path += 'index.html';
-    if (!await fs.exists(path) || (await fs.stat(path)).type === 'dir') {
-      return new Response('Not Found\n', { status: 404 });
-    }
+    const name = decodeURIComponent(pathname) + (pathname.endsWith('/') ? 'index.html' : '');
+    let path = `/app${name}`;
+    // Viteなどと同じく、public の中身は直下にあるものとして配る
+    if (!await isFile(fs, path)) path = `/app/public${name}`;
+    if (!await isFile(fs, path)) return new Response('Not Found\n', { status: 404 });
     if (search === '?import') return importedAsset(path);
     if (MODULE.test(path)) {
       try {
