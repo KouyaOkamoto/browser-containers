@@ -1,10 +1,11 @@
-import { assertVolumeName, parseEnv, parseMounts } from './core/container-options.js';
+import { assertVolumeName, normalizeRef, parseEnv, parseMounts } from './core/container-options.js';
 import { ContainerError } from './core/errors.js';
 import { emit } from './core/events.js';
 import { unwrap } from './core/fs-protocol.js';
-import { buildImage, commitContainer } from './core/image.js';
-import { acquireRun, listAlive, waitForExit } from './core/locks.js';
+import { buildImage, commitContainer, saveImage } from './core/image.js';
+import { acquireRun, listAlive, waitForExit, withLock } from './core/locks.js';
 import { volumeId } from './core/mounted-fs.js';
+import { mergeLayers } from './core/overlay-fs.js';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]*$/;
 const REPLY_TIMEOUT = 5000;
@@ -16,13 +17,80 @@ export class Engine {
 
   constructor(store) { this.#store = store; }
 
-  async build(definition) {
-    const image = await buildImage(this.#store, definition);
-    emit('image.build', { image: image.ref, layers: image.layers });
-    return image;
+  /** イメージの定義（images/index.js の形）から作る。 */
+  build(definition) {
+    return this.#changeImages(async () => {
+      const image = await buildImage(this.#store, definition);
+      emit('image.build', { image: image.ref, layers: image.layers });
+      return image;
+    });
   }
 
+  /** 保存したばかりのレイヤーを、別のタブの rmi が「使われていない」と見なして消すのを防ぐ。 */
+  #changeImages(task) { return withLock('bc:images', 'exclusive', task); }
+
   images() { return this.#store.listImages(); }
+
+  /** @returns イメージ。なければ、使えるものを添えてエラーにする */
+  async getImage(name) {
+    const ref = normalizeRef(name);
+    const image = await this.#store.getImage(ref);
+    if (image) return image;
+    throw new ContainerError('ENOIMAGE',
+      `イメージがありません: ${ref}（Docker Hubのイメージは使えません。JavaScriptのサーバーなら base、静的サイトなら static が使えます）`);
+  }
+
+  async #assertWritable(ref) {
+    if ((await this.#store.getImage(ref))?.builtin) {
+      throw new ContainerError('EBUSY', `${ref} は付属のイメージなので、変えたり消したりできません。別の名前を使ってください`);
+    }
+  }
+
+  /** @param options dockerfile/build.js の buildDockerfile を参照。{ files, noCache, onStep } */
+  async buildDockerfile({ ref: name, ...options }) {
+    const ref = normalizeRef(name);
+    await this.#assertWritable(ref);
+    const { buildDockerfile } = await import('./dockerfile/build.js');
+    const { config, added } = await buildDockerfile({ store: this.#store, findImage: (from) => this.getImage(from), ...options });
+    return this.#changeImages(async () => {
+      for (const { layer, blobs } of added) await this.#store.putLayer(layer, blobs);
+      const present = await Promise.all(config.layers.map((id) => this.#store.getLayer(id)));
+      if (present.includes(undefined)) throw new ContainerError('ENOLAYER', '作っている間に、もとのイメージが消されました。もう一度 build してください');
+      const image = await saveImage(this.#store, ref, config);
+      emit('image.build', { image: ref, layers: image.layers });
+      return image;
+    });
+  }
+
+  tag(from, name) {
+    return this.#changeImages(async () => {
+      const ref = normalizeRef(name);
+      const { builtin, ...image } = await this.getImage(from);
+      await this.#assertWritable(ref);
+      await this.#store.putImage({ ...image, ref });
+    });
+  }
+
+  /** @returns 使われなくなって消したレイヤーの数 */
+  removeImage(name) {
+    return this.#changeImages(async () => {
+      const { ref } = await this.getImage(name);
+      await this.#assertWritable(ref);
+      const users = (await this.#store.listContainers()).filter((c) => c.image === ref).map((c) => c.name);
+      if (users.length) throw new ContainerError('EBUSY', `使っているコンテナがあるので削除できません: ${users.join('、')}（先に rm してください）`);
+      await this.#store.deleteImage(ref);
+      return (await this.#store.collectGarbage()).length;
+    });
+  }
+
+  /** 書き込み層がイメージから変えたもの: [{ path, kind: 'A'（追加） | 'C'（変更） | 'D'（削除） }] */
+  async diff(id) {
+    const { layers } = await this.#get(id);
+    const lower = mergeLayers(await Promise.all(layers.map((layer) => this.#store.getLayer(layer))));
+    const upper = await this.#store.listUpper(id);
+    return upper.map(({ path, type }) => ({ path, kind: type === 'whiteout' ? 'D' : lower.has(path) ? 'C' : 'A' }))
+      .sort((a, b) => (a.path < b.path ? -1 : 1));
+  }
 
   /**
    * 書き込み層を持つコンテナを作る。起動は、このIDを指定して別に行う。
@@ -31,28 +99,29 @@ export class Engine {
    * @param env 環境変数 { 名前: 値 }
    * @param volumes ['ボリューム名:/パス'] か ['ボリューム名:/パス:ro']。なければ作る
    */
-  async create({ name, image: ref, workdir = '/', env = {}, volumes = [], compose }) {
+  async create({ name, image: ref, workdir, env = {}, volumes = [], compose }) {
     if (!NAME.test(name)) {
       throw new ContainerError('EINVAL', `名前に使えるのは英小文字、数字、_ . - です: ${name}`);
     }
-    const image = await this.#store.getImage(ref);
-    if (!image) throw new ContainerError('ENOIMAGE', `イメージがありません: ${ref}`);
-    // イメージが後で作り直されても影響しないよう、レイヤーの並びを写しておく
-    const container = {
-      id: crypto.randomUUID().replaceAll('-', '').slice(0, 12),
-      name,
-      image: ref,
-      layers: image.layers,
-      servers: image.servers,
-      workdir,
-      env: parseEnv(Object.entries(env)),
-      mounts: parseMounts(volumes),
-      ...(compose && { compose }),
-      created: Date.now(),
-    };
-    await this.#store.addContainer(container);
-    emit('container.create', { container: name, image: ref });
-    return container;
+    return this.#changeImages(async () => {
+      const image = await this.getImage(ref);
+      // イメージが後で作り直されても影響しないよう、レイヤーの並びを写しておく
+      const container = {
+        id: crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+        name,
+        image: image.ref,
+        layers: image.layers,
+        servers: image.servers,
+        workdir: workdir ?? image.workdir ?? '/',
+        env: { ...image.env, ...parseEnv(Object.entries(env)) },
+        mounts: parseMounts(volumes),
+        ...(compose && { compose }),
+        created: Date.now(),
+      };
+      await this.#store.addContainer(container);
+      emit('container.create', { container: name, image: image.ref });
+      return container;
+    });
   }
 
   /** [{ name, created, project?, usedBy: [コンテナ名] }] */
@@ -160,11 +229,15 @@ export class Engine {
     emit('container.rm', { container: name });
   }
 
-  async commit(id, ref) {
-    if (!ref) throw new ContainerError('EINVAL', 'イメージ名を指定してください');
+  async commit(id, name) {
+    if (!name) throw new ContainerError('EINVAL', 'イメージ名を指定してください');
+    const ref = normalizeRef(name);
     const container = await this.#get(id);
-    const image = await commitContainer(this.#store, container, ref);
-    emit('image.commit', { container: container.name, image: ref, layers: image.layers });
-    return image;
+    return this.#changeImages(async () => {
+      await this.#assertWritable(ref);
+      const image = await commitContainer(this.#store, container, ref);
+      emit('image.commit', { container: container.name, image: ref, layers: image.layers });
+      return image;
+    });
   }
 }

@@ -1,6 +1,7 @@
 import { ContainerError } from '../core/errors.js';
 import { pickName } from '../core/names.js';
 import { LinkStore } from '../folder/link-store.js';
+import { DOCKERFILE } from '../dockerfile/build.js';
 import { readProject } from '../folder/project.js';
 import { scanFolder } from '../folder/scan.js';
 import { COMPOSE_FILES, parseCompose, readName } from './config.js';
@@ -52,18 +53,29 @@ export class Compose {
     }));
   }
 
-  /** 名前を省いたときは、1つしかなければそれを選ぶ。 */
-  async find(name) {
+  /**
+   * 名前を省いたときは、1つしかなければそれを選ぶ。
+   * @param isActive コンテナがあるものを優先する。down したまま覚えているものに邪魔されないようにする
+   */
+  async find(name, { isActive = false } = {}) {
     const projects = await this.list();
     if (name !== undefined) {
       const found = projects.find((project) => project.name === name);
       if (found) return found;
       throw new ContainerError('ENOPROJECT', `プロジェクトがありません: ${name}（compose ls で一覧を見られます）`);
     }
+    const active = projects.filter((project) => project.containers.length);
+    if (isActive && active.length === 1) return active[0];
     if (projects.length === 1) return projects[0];
     throw new ContainerError('ENOPROJECT', projects.length
       ? `プロジェクトが複数あります。compose -p 名前 の形で選んでください: ${projects.map((p) => p.name).join('、')}`
       : 'プロジェクトがありません。compose.yaml のあるフォルダーを open で開いてください');
+  }
+
+  /** compose ls から外す。 */
+  async forget({ name, containers }) {
+    if (containers.length) throw new ContainerError('EBUSY', `コンテナが残っています。先に compose -p ${name} down と打ってください`);
+    await this.#projects.delete(name);
   }
 
   async isEmpty() { return !(await this.#projects.list()).length; }
@@ -102,6 +114,9 @@ export class Compose {
       const done = await this.#apply(project, service, spec, container);
       results.push(`${service.name}　${done}`);
     }
+    if (results.some((result) => !result.endsWith('そのまま')) && services.some(({ spec }) => spec.isBuilt)) {
+      this.#notify('Dockerfile から作ったコンテナは、保存しても自動では変わりません。compose up と打つと作り直します');
+    }
     const names = new Set(services.map(({ name }) => name));
     const orphans = (await this.#containers(project)).filter((c) => !names.has(c.name));
     if (orphans.length) {
@@ -132,7 +147,7 @@ export class Compose {
         if (container && container.compose?.project !== project) {
           throw new ContainerError('EEXIST', `${name} という名前のコンテナが、すでに別にあります`);
         }
-        const spec = await this.#resolve(service, handle, images).catch((error) => {
+        const spec = await this.#resolve(name, service, handle, images).catch((error) => {
           throw new ContainerError('ECOMPOSE', `${service.service}: ${error.detail ?? error.message}`);
         });
         planned.push({ name, service: service.service, container, spec });
@@ -145,7 +160,7 @@ export class Compose {
   }
 
   /** 1つのサービスを、コンテナを作れる形にする。hash が同じなら作り直さなくてよい。 */
-  async #resolve({ build, image, env, volumes }, root, images) {
+  async #resolve(name, { build, image, env, volumes }, root, images) {
     if (image !== undefined) {
       const found = images.find((i) => i.ref === image);
       if (!found) {
@@ -162,6 +177,15 @@ export class Compose {
       throw new ContainerError('ENOENT', `フォルダーがありません: ${build.join('/')}`);
     }
     const files = await scanFolder(handle);
+    if (files.has(DOCKERFILE)) {
+      const steps = [];
+      let isChanged = false;
+      const built = await this.#engine.buildDockerfile({
+        ref: name, files, onStep: (text, { isCached }) => { steps.push(text); isChanged ||= !isCached; },
+      });
+      if (isChanged) this.#notify(`${name} のイメージを作りました\n${steps.join('\n')}`);
+      return { image: name, env, volumes, hash: JSON.stringify([built.id, env, volumes]), isBuilt: true };
+    }
     const own = await readProject(files);
     const places = new Set(volumes.map(mountPath));
     // container.json の設定に、compose.yaml の設定を重ねる

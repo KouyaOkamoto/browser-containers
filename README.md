@@ -103,8 +103,37 @@ volumes:
 - 同じ `compose.yaml` の中では、サービス名で呼べます。サーバーからは `fetch('http://api:3000/')`、画面からは `fetch('/@api/3000/')` です。
 - コードの変更は自動で反映されます。`compose.yaml` を変えたときは `compose up` と打つと、変わったコンテナだけを作り直します。
 - `compose down` で消します。ボリュームのデータは残ります（`compose down -v` で一緒に消します）。
-- ほかに `compose ps` `logs` `stop` `start` `restart` `ls` があります。プロジェクトが複数あるときは `compose -p memo up` のように選びます。
+- ほかに `compose ps` `logs` `stop` `start` `restart` `ls` があります。プロジェクトが複数あるときは `compose -p memo up` のように選びます。`down` や `logs` などは、コンテナの残っているプロジェクトが1つなら、選ばなくても動きます。
+- 使わなくなったプロジェクトは、`compose -p memo forget` で一覧から外せます。
 - 使えるのは `build` `image` `environment` `volumes` `depends_on` です。`ports` などは読み飛ばします。`command`、`env_file`、`${名前}` の置き換えなどはエラーになります。
+
+### Dockerfileからイメージを作る
+
+`build -t 名前` と打ってフォルダーを選ぶと、直下の `Dockerfile` からイメージができます。試すには、付属の [examples/dockerfile](examples/dockerfile) を選んでください。
+
+```
+$ build -t hello
+$ run --name h hello
+$ history hello          # どの行で、どのレイヤーができたか
+```
+
+`src/server.js` を書き換えてもう一度 `build -t hello` と打つと、変わった行から後だけを作り直します。前の結果を使った行には `CACHED` と出ます（`--no-cache` で全部作り直します）。フォルダーは覚えているので、2回目からは選びません。選び直すには、`rmi` で消してから作ります。
+
+| 命令 | 使い方 |
+|---|---|
+| `FROM` | `base`（JavaScriptのサーバー）、`static`（静的サイト）、自分で作ったイメージ。Docker Hubのイメージは使えない |
+| `COPY` | `*` と `?` も使える。`.` で始まるもの、`node_modules`、`Dockerfile` は取り込まない |
+| `RUN` | `npm install` と、コンテナのターミナルにあるコマンド。`&&` でつなげる。`apt-get` などは使えない |
+| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]` のように書く |
+| `EXPOSE` | サーバーのポート。省くと、もとのイメージと同じか3000番 |
+| `WORKDIR` `ENV` | Dockerと同じ |
+
+- `LABEL` `USER` などは読み飛ばします。`ENTRYPOINT`、`ADD`、`ARG`、マルチステージビルドなどはエラーになります。
+- **保存しても自動では反映されません。** `build` して、コンテナを作り直してください。書きながら試すときは `open` が向いています。
+- Composeの `build:` のフォルダーに `Dockerfile` があれば、それを使います。コードを変えたら `compose up` と打ちます。
+- `open` は `Dockerfile` を見ません。
+
+ほかに、`diff コンテナ`（イメージから変わったファイル）、`tag`、`rmi` があります。
 
 ### npmパッケージを使う
 
@@ -175,9 +204,10 @@ npm test
 |---|---|
 | `src/core/` | レイヤー型ファイルシステム、保存層、イメージ、ロック、イベント |
 | `src/runtime/` | タブの中でコンテナとサーバーを動かす部分（画面に依存しない） |
-| `src/engine.js` | create / ps / stop / rm / commit |
+| `src/engine.js` | create / build / ps / stop / rm / commit など |
 | `src/shell/` | ターミナルのコマンドの解釈。コンテナの外用と中用がある（画面に依存しない） |
 | `src/compose/` | `compose.yaml` の読み取りと、複数のコンテナの起動 |
+| `src/dockerfile/` | `Dockerfile` の読み取りと、イメージの作成 |
 | `src/folder/` | 手元のフォルダーの読み込みと監視 |
 | `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |

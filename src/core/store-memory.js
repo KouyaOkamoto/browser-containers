@@ -22,6 +22,16 @@ export class MemoryStore {
 
   async getImage(ref) { return structuredClone(this.#images.get(ref)); }
   async putImage(image) { this.#images.set(image.ref, structuredClone(image)); }
+  async deleteImage(ref) { this.#images.delete(ref); }
+  /** どのイメージとコンテナからも使われていないレイヤーと、その本体を消す。 @returns 消したレイヤーのID */
+  async collectGarbage() {
+    const used = new Set([...this.#images.values(), ...this.#containers.values()].flatMap((c) => c.layers ?? []));
+    const removed = [...this.#layers.keys()].filter((id) => !used.has(id));
+    for (const id of removed) this.#layers.delete(id);
+    const hashes = new Set([...this.#layers.values()].flatMap((layer) => layer.entries.map((e) => e.hash)));
+    for (const hash of this.#blobs.keys()) if (!hashes.has(hash)) this.#blobs.delete(hash);
+    return removed;
+  }
   async listImages() { return structuredClone([...this.#images.values()]); }
 
   /** 使うボリュームがなければ、一緒に作る。 */

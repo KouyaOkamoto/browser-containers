@@ -182,6 +182,12 @@ test('以前の版で作ったデータを、そのまま使える', async () =>
     };
     request.onsuccess = () => { request.result.close(); resolve(); };
   }));
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('browser-containers-folders', 1);
+    request.onerror = reject;
+    request.onupgradeneeded = () => request.result.createObjectStore('links', { keyPath: 'id' });
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  }));
   await open();
   await type('start old');
   await running('old');

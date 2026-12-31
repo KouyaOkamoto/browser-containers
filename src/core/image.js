@@ -1,7 +1,7 @@
 import { ContainerError } from './errors.js';
 import { normalizePath, parentOf } from './overlay-fs.js';
 
-async function sha256(data) {
+export async function sha256(data) {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -11,7 +11,7 @@ async function sha256(data) {
  * [{ entry: { path, type, opaque?, mtime }, body? }] をレイヤーとして保存し、IDを返す。
  * IDは内容から決まる（更新日時は含めない）ので、同じ内容なら同じレイヤーになる。
  */
-async function saveLayer(store, items) {
+export async function saveLayer(store, items) {
   const blobs = new Map();
   const entries = [];
   for (const { entry, body } of items) {
@@ -32,8 +32,22 @@ async function saveLayer(store, items) {
   return id;
 }
 
-async function saveImage(store, ref, layers, servers) {
-  const image = { ref, id: await sha256(JSON.stringify([layers, servers])), layers, servers };
+/** レイヤーに入るファイルの合計バイト数。 */
+export const layerSize = (items) => items.reduce((sum, { entry, body }) => sum + (entry.type === 'file' ? body.length : 0), 0);
+
+const isEmpty = (object) => !object || !Object.keys(object).length;
+
+/**
+ * イメージを保存する。
+ *   env、workdir  コンテナに引き継ぐ設定
+ *   history       [{ instruction, layer?, size, key? }]。key は Dockerfile のキャッシュを探す手がかり
+ *   builtin       付属のイメージか。上書きや削除から守る
+ */
+export async function saveImage(store, ref, { layers, servers, env, workdir, history, builtin }) {
+  const config = [layers, servers, ...(isEmpty(env) && !workdir ? [] : [env ?? {}, workdir ?? '/'])];
+  const image = {
+    ref, id: await sha256(JSON.stringify(config)), layers, servers, env, workdir, history, builtin,
+  };
   await store.putImage(image);
   return image;
 }
@@ -53,7 +67,7 @@ async function loadFile(source) {
  * イメージ定義から1枚のレイヤーを作り、`from` のイメージに重ねる。
  *   { ref, from?, files: { '/path': 文字列 | Uint8Array | URL }, servers?: { 3000: '/app/server.js' } }
  */
-export async function buildImage(store, { ref, from, files = {}, servers = {} }) {
+export async function buildImage(store, { ref, from, files = {}, servers = {}, builtin }) {
   const base = from ? await store.getImage(from) : { layers: [], servers: {} };
   if (!base) throw new ContainerError('ENOIMAGE', `イメージがありません: ${from}`);
   const items = new Map();
@@ -66,13 +80,28 @@ export async function buildImage(store, { ref, from, files = {}, servers = {} })
     items.set(path, { entry: { path, type: 'file', mtime }, body: await loadFile(source) });
   }
   const layer = await saveLayer(store, [...items.values()]);
-  return saveImage(store, ref, [...base.layers, layer], { ...base.servers, ...servers });
+  return saveImage(store, ref, {
+    layers: [...base.layers, layer],
+    servers: { ...base.servers, ...servers },
+    env: base.env,
+    workdir: base.workdir,
+    history: [...base.history ?? [], {
+      instruction: `（${Object.keys(files).length}個のファイルを追加）`, layer, size: layerSize([...items.values()]),
+    }],
+    builtin,
+  });
 }
 
 /** 書き込み層を新しいレイヤーとして固め、イメージにする。本体のハッシュ化はここで初めて行う。 */
 export async function commitContainer(store, container, ref) {
   const snapshot = await store.snapshotUpper(container.id);
   const layers = [...container.layers];
-  if (snapshot.length) layers.push(await saveLayer(store, snapshot));
-  return saveImage(store, ref, layers, container.servers);
+  const history = [...(await store.getImage(container.image))?.history ?? []];
+  if (snapshot.length) {
+    const layer = await saveLayer(store, snapshot);
+    layers.push(layer);
+    history.push({ instruction: `（${container.name} を commit）`, layer, size: layerSize(snapshot) });
+  }
+  const { servers, env, workdir } = container;
+  return saveImage(store, ref, { layers, servers, env, workdir: workdir === '/' ? undefined : workdir, history });
 }
