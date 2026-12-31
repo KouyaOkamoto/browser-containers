@@ -31,10 +31,11 @@ for (const level of ['log', 'info', 'warn', 'error']) {
   };
 }
 
-function createContext({ container, port }) {
+function createContext({ container, port, env }) {
   return Object.freeze({
     container,
     port,
+    env: Object.freeze({ ...env }),
     fs: Object.freeze(Object.fromEntries(FS_METHODS.map((name) => [name, callFs(name)]))),
     log,
     // 付属の静的サーバー用。TypeScriptやJSXを変換して読む
@@ -57,6 +58,8 @@ function explain(message) {
 async function init(message) {
   try {
     ctx = createContext(message);
+    // Node.js向けの書き方でも環境変数を読めるようにする。browser は、Node.jsと間違えられないための印
+    globalThis.process = { env: { ...message.env }, browser: true };
     const module = await import(message.source);
     if (typeof module.default?.fetch !== 'function') {
       throw new Error('export default { fetch(request, ctx) {} } の形にしてください');

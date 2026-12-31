@@ -1,8 +1,10 @@
+import { assertVolumeName, parseEnv, parseMounts } from './core/container-options.js';
 import { ContainerError } from './core/errors.js';
 import { emit } from './core/events.js';
 import { unwrap } from './core/fs-protocol.js';
 import { buildImage, commitContainer } from './core/image.js';
 import { acquireRun, listAlive, waitForExit } from './core/locks.js';
+import { volumeId } from './core/mounted-fs.js';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]*$/;
 const REPLY_TIMEOUT = 5000;
@@ -25,8 +27,10 @@ export class Engine {
   /**
    * 書き込み層を持つコンテナを作る。起動は、このIDを指定して別に行う。
    * @param workdir ターミナルで入ったときの、最初のディレクトリ
+   * @param env 環境変数 { 名前: 値 }
+   * @param volumes ['ボリューム名:/パス'] か ['ボリューム名:/パス:ro']。なければ作る
    */
-  async create({ name, image: ref, workdir = '/' }) {
+  async create({ name, image: ref, workdir = '/', env = {}, volumes = [] }) {
     if (!NAME.test(name)) {
       throw new ContainerError('EINVAL', `名前に使えるのは英小文字、数字、_ . - です: ${name}`);
     }
@@ -40,11 +44,46 @@ export class Engine {
       layers: image.layers,
       servers: image.servers,
       workdir,
+      env: parseEnv(Object.entries(env)),
+      mounts: parseMounts(volumes),
       created: Date.now(),
     };
     await this.#store.addContainer(container);
     emit('container.create', { container: name, image: ref });
     return container;
+  }
+
+  /** [{ name, created, usedBy: [コンテナ名] }] */
+  async volumes() {
+    const [volumes, containers] = await Promise.all([this.#store.listVolumes(), this.#store.listContainers()]);
+    return volumes.map((volume) => ({
+      ...volume,
+      usedBy: containers.filter((c) => c.mounts?.some((m) => m.volume === volume.name)).map((c) => c.name),
+    }));
+  }
+
+  async createVolume(name) {
+    assertVolumeName(name);
+    await this.#store.addVolume({ name, created: Date.now() });
+  }
+
+  async #getVolume(name) {
+    const volume = (await this.volumes()).find((v) => v.name === name);
+    if (!volume) throw new ContainerError('ENOVOLUME', `ボリュームがありません: ${name}（volume ls で一覧を見られます）`);
+    return volume;
+  }
+
+  /** 中のファイルも調べる。 */
+  async inspectVolume(name) {
+    const volume = await this.#getVolume(name);
+    const entries = (await this.#store.listUpper(volumeId(name))).filter((e) => e.type === 'file');
+    return { ...volume, files: entries.map(({ path, size }) => ({ path, size })) };
+  }
+
+  async removeVolume(name) {
+    await this.#getVolume(name);
+    const users = await this.#store.deleteVolume(name, volumeId(name));
+    if (users.length) throw new ContainerError('EBUSY', `使っているコンテナがあるので削除できません: ${users.join('、')}（先に rm してください）`);
   }
 
   async ps() {

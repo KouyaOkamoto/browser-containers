@@ -1,6 +1,8 @@
 // NodeではMemoryStore、ブラウザではIdbStoreに対して、同じケースを実行する。
 import { OverlayFS, normalizePath } from '../src/core/overlay-fs.js';
 import { buildImage, commitContainer } from '../src/core/image.js';
+import { parseMounts } from '../src/core/container-options.js';
+import { MountedFS, volumeId } from '../src/core/mounted-fs.js';
 
 function equal(actual, expected) {
   const [a, e] = [JSON.stringify(actual), JSON.stringify(expected)];
@@ -19,6 +21,22 @@ async function setup(store, containerId = 'c1', events = []) {
     store, containerId: id, layerIds, emit: (type, detail) => events.push([type, detail.path]),
   });
   return { image, open, fs: await open() };
+}
+
+/** Web Locksの代役。同じ名前の仕事を1つずつ順に行う。 */
+function serialLock() {
+  const tails = new Map();
+  return (name, mode, task) => {
+    const result = (tails.get(name) ?? Promise.resolve()).then(task);
+    tails.set(name, result.catch(() => {}));
+    return result;
+  };
+}
+async function mounted(store, id, volumes, { lock = serialLock(), events = [] } = {}) {
+  const { layers } = await buildImage(store, { ref: 'base', files: FILES });
+  return MountedFS.open({
+    store, containerId: id, layerIds: layers, mounts: parseMounts(volumes), lock, emit: (type, { path }) => events.push([type, path]),
+  });
 }
 
 export const cases = {
@@ -136,5 +154,62 @@ export const cases = {
     equal((await store.getUpperBody('c1', '/x')) === undefined, true);
     equal((await store.listUpper('c10')).length, 1);
     equal((await store.findContainer('api')) === undefined, true);
+  },
+  'ボリュームは複数のコンテナで共有され、書き込み層には入らない': async (store) => {
+    const lock = serialLock();
+    const events = [];
+    const a = await mounted(store, 'c1', ['users:/data'], { lock, events });
+    const b = await mounted(store, 'c2', ['users:/var/shared'], { lock });
+    await a.mkdir('/data/sub');
+    await a.writeFile('/data/sub/x', 'X');
+    equal(events.slice(-2), [['fs.mkdir', '/data/sub'], ['fs.write', '/data/sub/x']]);
+    equal(await b.readFile('/var/shared/sub/x', 'utf-8'), 'X');
+    equal(await a.readdir('/'), ['data', 'etc', 'lib']);
+    equal(await a.listFiles('/'), ['/data/sub/x', '/etc/motd', '/lib/a.js', '/lib/sub/b.js']);
+    equal(await a.listFiles('/data/sub'), ['/data/sub/x']);
+    equal((await store.listUpper('c1')).map((e) => e.path), ['/data']);
+    // 2つのコンテナから同時に追記しても失われない
+    await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a.appendFile('/data/log', 'x') : b.appendFile('/var/shared/log', 'x'))));
+    equal((await a.stat('/data/log')).size, 20);
+  },
+  'ボリュームのエラーは、コンテナから見たパスで伝える': async (store) => {
+    const fs = await mounted(store, 'c1', ['v:/data/deep', 'fixed:/ro:ro']);
+    const error = await fs.readFile('/data/deep/none').catch((e) => e);
+    equal([error.code, error.message.endsWith(': /data/deep/none')], ['ENOENT', true]);
+    await fails(fs.writeFile('/ro/x', ''), 'EROFS');
+    await fails(fs.rm('/ro/x'), 'EROFS');
+    equal(await fs.readdir('/ro'), []);
+    await fails(fs.rm('/data/deep', { recursive: true }), 'EBUSY');
+    await fails(fs.rm('/data', { recursive: true }), 'EBUSY');
+    await fails(fs.rm('/', { recursive: true }), 'EPERM');
+    await fails(fs.listFiles('/etc/motd'), 'ENOTDIR');
+    await fs.mkdir('/data/deep', { recursive: true });
+    await fails(fs.mkdir('/data/deep'), 'EEXIST');
+    await fails(mounted(store, 'c3', ['v:/etc/motd']), 'EEXIST');
+  },
+  '空のボリュームには、もとの中身を写す': async (store) => {
+    const first = await mounted(store, 'c1', ['v:/lib']);
+    equal(await first.listFiles('/lib'), ['/lib/a.js', '/lib/sub/b.js']);
+    await first.writeFile('/lib/a.js', 'changed');
+    const second = await mounted(store, 'c2', ['v:/lib']);
+    equal(await second.readFile('/lib/a.js', 'utf-8'), 'changed');
+    equal(await (await mounted(store, 'c3', [])).readFile('/lib/a.js', 'utf-8'), 'A');
+    // ボリュームの中に別のボリュームを置くと、内側が優先される
+    const nested = await mounted(store, 'c4', ['inner:/lib/sub', 'v:/lib']);
+    await nested.writeFile('/lib/sub/b.js', 'inner');
+    equal(await second.readFile('/lib/sub/b.js', 'utf-8'), 'B');
+    equal((await nested.inspect()).filter((e) => e.path === '/lib/sub/b.js').map((e) => e.volume), ['inner']);
+  },
+  'ボリュームは、使うコンテナがある間は消せず、コンテナを消しても残る': async (store) => {
+    const mounts = parseMounts(['v:/data']);
+    await store.addContainer({ id: 'c1', name: 'a', mounts, created: 1 });
+    await store.addVolume({ name: 'v', created: 2 });
+    equal(await store.listVolumes(), [{ name: 'v', created: 1 }]);
+    await (await mounted(store, 'c1', ['v:/data'])).writeFile('/data/x', 'X');
+    equal(await store.deleteVolume('v', volumeId('v')), ['a']);
+    await store.deleteContainer('c1');
+    equal((await store.listUpper(volumeId('v'))).map((e) => e.path), ['/x']);
+    equal(await store.deleteVolume('v', volumeId('v')), []);
+    equal([await store.listVolumes(), await store.listUpper(volumeId('v'))], [[], []]);
   },
 };

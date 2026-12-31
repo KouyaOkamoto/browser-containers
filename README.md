@@ -34,6 +34,27 @@ api2:/$ curl http://localhost:3000/motd
 
 図のポート番号を押すと、そのサーバーをブラウザの新しいタブで開きます。点線の箱は停止中のコンテナです。
 
+### データを残す（ボリューム）
+
+コンテナの中で作ったファイルは、`rm` すると消えます。残したいデータはボリュームに置きます。
+
+```
+$ run --name api2 -v users:/data api
+$ curl -X POST -d '{"name":"Alice"}' http://api2:3000/users
+$ rm -f api2
+$ run --name api3 -v users:/data api
+$ curl http://api3:3000/users
+[{"id":1,"name":"Alice"}]
+```
+
+- `-v 名前:/パス` のボリュームは、なければ作られます。`:ro` を付けると読み取り専用です。
+- 複数のコンテナで同じボリュームを使えます。
+- `volume ls` で一覧、`volume inspect 名前` で中のファイル、`volume rm 名前` で削除です。使っているコンテナがある間は消せません。
+
+### 設定を渡す（環境変数）
+
+`run -e 名前=値` で渡し、サーバーでは `ctx.env.名前` か `process.env.名前` で読みます。コンテナの中のターミナルでは、`env` で一覧を見られ、`$名前` が値に置き換わります。後から変えるには、コンテナを作り直します。
+
 ## 自分のコードを動かす
 
 「ブラウザ」のタブで `open` と打ち、フォルダーを選ぶと、その中身がコンテナになります。ファイルを保存すると自動で反映され、サーバーが起動し直し、開いている画面も再読み込みされます。
@@ -45,8 +66,14 @@ api2:/$ curl http://localhost:3000/motd
 | `index.html` | 静的サイトとして8080番で配信する |
 
 ```json
-{ "servers": { "3000": "server.js", "3001": "admin.js" } }
+{
+  "servers": { "3000": "server.js", "3001": "admin.js" },
+  "env": { "GREETING": "hello" },
+  "volumes": ["notes:/data"]
+}
 ```
+
+`env` と `volumes` は省けます。`container.json` を変えたときは、`rm -f` してから `open` し直すと反映されます（ボリュームのデータは残ります）。
 
 - `open` はフォルダーを読むだけで、書き込みません。ターミナルやサーバーが変えたファイルは、フォルダーには戻りません（`edit` のエディターで保存したときだけ変わります）。
 - `.` で始まるファイルと `node_modules` は取り込みません。上限は2000ファイル、50MBです。
@@ -106,7 +133,7 @@ export default {
 };
 ```
 
-`ctx.fs` には `readFile` `writeFile` `appendFile` `mkdir` `rm` `readdir` `stat` `exists` があります。イメージの定義は [images/index.js](images/index.js) を見てください。
+`ctx.env` は環境変数です。`ctx.fs` には `readFile` `writeFile` `appendFile` `mkdir` `rm` `readdir` `stat` `exists` があります。イメージの定義は [images/index.js](images/index.js) を見てください。
 
 ## テスト
 

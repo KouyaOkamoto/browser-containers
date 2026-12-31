@@ -1,6 +1,6 @@
 import { ContainerError } from './errors.js';
 
-const VERSION = 1;
+const VERSION = 2;
 
 const asPromise = (request) => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
@@ -13,8 +13,10 @@ export class IdbStore {
 
   static async open(name = 'browser-containers') {
     const request = indexedDB.open(name, VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = ({ oldVersion }) => {
       const db = request.result;
+      db.createObjectStore('volumes', { keyPath: 'name' });
+      if (oldVersion === 1) return;
       db.createObjectStore('blobs');
       db.createObjectStore('layers', { keyPath: 'id' });
       db.createObjectStore('images', { keyPath: 'ref' });
@@ -66,7 +68,12 @@ export class IdbStore {
 
   async addContainer(container) {
     try {
-      await this.#write(['containers'], (tx) => tx.objectStore('containers').add(container));
+      await this.#write(['containers', 'volumes'], (tx) => {
+        tx.objectStore('containers').add(container);
+        for (const { volume } of container.mounts ?? []) {
+          IdbStore.#addVolume(tx, { name: volume, created: container.created });
+        }
+      });
     } catch (error) {
       if (error?.name !== 'ConstraintError') throw error;
       throw new ContainerError('EEXIST', `同じ名前のコンテナがあります: ${container.name}`);
@@ -81,6 +88,27 @@ export class IdbStore {
       tx.objectStore('upper').delete(IdbStore.#range(id));
       tx.objectStore('upperBodies').delete(IdbStore.#range(id));
     });
+  }
+
+  static #addVolume(tx, volume) {
+    const volumes = tx.objectStore('volumes');
+    volumes.get(volume.name).onsuccess = ({ target }) => { if (!target.result) volumes.put(volume); };
+  }
+  addVolume(volume) { return this.#write(['volumes'], (tx) => IdbStore.#addVolume(tx, volume)); }
+  listVolumes() { return this.#read('volumes', (s) => s.getAll()); }
+  /** 確認と削除を1つのトランザクションで行うので、間にコンテナが作られることはない。 */
+  async deleteVolume(name, id) {
+    let users = [];
+    await this.#write(['containers', 'volumes', 'upper', 'upperBodies'], (tx) => {
+      tx.objectStore('containers').getAll().onsuccess = ({ target }) => {
+        users = target.result.filter((c) => c.mounts?.some((m) => m.volume === name)).map((c) => c.name);
+        if (users.length) return;
+        tx.objectStore('volumes').delete(name);
+        tx.objectStore('upper').delete(IdbStore.#range(id));
+        tx.objectStore('upperBodies').delete(IdbStore.#range(id));
+      };
+    });
+    return users;
   }
 
   listUpper(containerId) {

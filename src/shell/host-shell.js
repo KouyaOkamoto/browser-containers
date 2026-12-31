@@ -11,7 +11,6 @@ const UNSUPPORTED = {
   push: 'イメージの配布元（レジストリ）はありません',
   rmi: 'イメージの削除にはまだ対応していません',
   network: 'ネットワークを作らなくても、すべてのコンテナが名前で通信できます',
-  volume: 'ボリュームはありません。データはコンテナの書き込み層に残ります。手元のフォルダーは open で読み込めます',
   compose: '複数のコンテナをまとめて起動する機能はありません',
 };
 
@@ -21,10 +20,16 @@ const HELP = `使えるコマンド（先頭に docker を付けても動きま�
   edit コンテナ [パス]           中のファイルを、別タブのエディターで開く
   ps [-a]                        実行中のコンテナ（-a で停止中も）
   images                         イメージの一覧
-  run [--name 名前] イメージ     コンテナを作って起動する
+  run [オプション] イメージ      コンテナを作って起動する
+      --name 名前                名前を付ける
+      -e 名前=値                 環境変数を渡す（いくつでも）
+      -v ボリューム:/パス[:ro]   ボリュームを置く（:ro は読み取り専用）
   stop / start / restart コンテナ
   logs コンテナ                  サーバーの記録（このページを開いてからの分）
   rm [-f] コンテナ               削除する（-f で実行中でも）
+  inspect コンテナ               設定を調べる
+  volume ls / create / rm / inspect 名前
+                                 コンテナを消しても残る、データの置き場所
   commit コンテナ 新イメージ     書き込み層をレイヤーとして固める
   exec コンテナ コマンド         コンテナの中で1つだけ実行する
   exec -it コンテナ sh           中に入る（図のコンテナを押しても同じ）
@@ -115,6 +120,8 @@ export class HostShell {
         return this.#logs((await this.#find(args[0])).name) || '（まだ記録がありません）';
       },
       rm: () => this.#rm(args),
+      inspect: () => this.#inspect(args),
+      volume: () => this.#volume(args),
       commit: () => this.#commit(args),
       exec: () => this.#exec(args),
       curl: () => curl(args, { fetch: this.#fetch }),
@@ -172,18 +179,23 @@ export class HostShell {
     if (args.some((a) => /^(-p|--publish)/.test(a))) {
       throw new ContainerError('EUSAGE', '-p は要りません。どのポートも http://コンテナ:ポート/ で呼べます');
     }
-    if (args.some((a) => /^(-v|--volume|--mount)/.test(a))) {
-      throw new ContainerError('EUSAGE', '-v はありません。手元のフォルダーは open で読み込めます');
+    if (args.some((a) => /^--mount/.test(a))) {
+      throw new ContainerError('EUSAGE', '--mount の代わりに -v ボリューム:/パス を使ってください');
     }
     const { options, rest: [image, ...command] } = parseOptions(args, {
-      flags: ['-d', '--detach'], values: ['--name'],
+      flags: ['-d', '--detach'], values: ['--name'], lists: ['-e', '--env', '-v', '--volume'],
     });
-    if (!image) throw usage('run [--name 名前] イメージ');
+    if (!image) throw usage('run [--name 名前] [-e 名前=値] [-v ボリューム:/パス] イメージ');
     if (command.length) {
-      throw new ContainerError('EUSAGE', '起動するサーバーはイメージで決まっています。名前は --name をイメージより前に付けてください');
+      throw new ContainerError('EUSAGE', '起動するサーバーはイメージで決まっています。--name などのオプションは、イメージより前に付けてください');
     }
     const name = options['--name'] ?? pickName(image, (await this.#engine.ps()).map((c) => c.name));
-    const container = await this.#engine.create({ name, image });
+    const container = await this.#engine.create({
+      name,
+      image,
+      env: Object.fromEntries([...options['-e'] ?? [], ...options['--env'] ?? []].map((text) => text.split(/=(.*)/s).slice(0, 2))),
+      volumes: [...options['-v'] ?? [], ...options['--volume'] ?? []],
+    });
     await this.#start(container.id);
     return `${container.id}（${name}）`;
   }
@@ -194,6 +206,46 @@ export class HostShell {
       if (options['-f'] || options['--force']) await this.#engine.stop(c.id);
       await this.#engine.rm(c.id);
     });
+  }
+
+  async #inspect(args) {
+    if (args.length !== 1) throw usage('inspect コンテナ');
+    const c = await this.#find(args[0]);
+    return JSON.stringify({
+      Id: c.id,
+      Name: c.name,
+      Image: c.image,
+      Running: c.running,
+      Env: c.env ?? {},
+      Mounts: (c.mounts ?? []).map(({ volume, path, readonly }) => ({ Volume: volume, Path: path, ReadOnly: readonly })),
+      Ports: c.servers,
+      Layers: c.layers?.map((id) => id.slice(0, 12)),
+    }, null, 2);
+  }
+
+  async #volume([action, ...names]) {
+    if (action === 'ls' && !names.length) {
+      const volumes = await this.#engine.volumes();
+      return table([['VOLUME NAME', 'USED BY'], ...volumes.map((v) => [v.name, v.usedBy.join(', ') || '-'])]);
+    }
+    if (action === 'create' && names.length === 1) {
+      await this.#engine.createVolume(names[0]);
+      return names[0];
+    }
+    if (action === 'inspect' && names.length === 1) {
+      const { name, created, usedBy, files } = await this.#engine.inspectVolume(names[0]);
+      return JSON.stringify({
+        Name: name,
+        CreatedAt: new Date(created).toISOString(),
+        UsedBy: usedBy,
+        Files: Object.fromEntries(files.map(({ path, size }) => [path, size])),
+      }, null, 2);
+    }
+    if (action === 'rm' && names.length) {
+      for (const name of names) await this.#engine.removeVolume(name);
+      return names.join('\n');
+    }
+    throw usage('volume ls、volume create 名前、volume inspect 名前、volume rm 名前');
   }
 
   async #commit(args) {

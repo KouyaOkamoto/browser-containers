@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
+import { parseEnv, parseMount, parseMounts } from '../src/core/container-options.js';
 import { ContainerError } from '../src/core/errors.js';
 import { buildImage } from '../src/core/image.js';
 import { OverlayFS } from '../src/core/overlay-fs.js';
@@ -8,21 +9,22 @@ import { ContainerShell } from '../src/shell/container-shell.js';
 import { HostShell } from '../src/shell/host-shell.js';
 import { tokenize } from '../src/shell/parse.js';
 
-let shell, inside, containers, requests, attached, edited;
+let shell, inside, containers, requests, attached, edited, created;
 
 // ファイルシステムは本物、コンテナの管理と通信は記録だけの代役を使う
 beforeEach(async () => {
   const store = new MemoryStore();
   const { layers } = await buildImage(store, { ref: 'api', files: { '/etc/motd': 'hello\n' } });
   const open = (id) => OverlayFS.open({ store, containerId: id, layerIds: layers });
-  containers = [{ id: 'abc123', name: 'api', image: 'api', servers: { 3000: '/x' }, running: true, fs: await open('a') }];
+  containers = [{ id: 'abc123', name: 'api', image: 'api', servers: { 3000: '/x' }, env: { WHO: 'a b' }, running: true, fs: await open('a') }];
   requests = [];
   const byId = (id) => containers.find((c) => c.id === id);
   attached = [];
   const engine = {
     ps: async () => [...containers],
     images: async () => [{ ref: 'api', id: 'f'.repeat(64), layers }],
-    create: async ({ name, image }) => {
+    create: async ({ name, image, env, volumes }) => {
+      created = { name, env, volumes };
       const container = { id: `new${containers.length}`, name, image, servers: {}, running: false };
       containers.push(container);
       return container;
@@ -70,6 +72,32 @@ test('引用符と記号を区別して分ける', () => {
   assert.deepEqual(tokenize('echo a>>b'), ['echo', 'a', { op: '>>' }, 'b']);
   assert.deepEqual(tokenize('a"b c"d ""'), ['ab cd', '']);
   assert.throws(() => tokenize('echo "a'), { code: 'ESYNTAX' });
+});
+
+test('run に環境変数とボリュームを渡す', async () => {
+  await ok(`run --name x -e A=1 -e "B=x=y z" --env C= -v data:/data --volume=log:/log:ro api`);
+  assert.deepEqual(created, { name: 'x', env: { A: '1', B: 'x=y z', C: '' }, volumes: ['data:/data', 'log:/log:ro'] });
+  await fails('volume', /使い方/);
+  await fails('run --mount a api', /-v/);
+});
+
+test('環境変数とボリュームの書き方を確かめる', () => {
+  assert.deepEqual(parseMounts(['b:/x/y/', 'a:/x:ro']), [
+    { volume: 'a', path: '/x', readonly: true }, { volume: 'b', path: '/x/y', readonly: false }]);
+  assert.throws(() => parseMount('./src:/app'), /open/);
+  assert.throws(() => parseMount('C:\\work:/app'), { code: 'EINVAL' });
+  for (const text of ['/data', 'a', 'a:data', 'a:/x:rx', 'a:/', 'a b:/x']) assert.throws(() => parseMount(text), { code: 'EINVAL' });
+  assert.throws(() => parseMounts(['a:/x', 'b:/x/']), /同じ場所/);
+  assert.deepEqual(parseEnv([['A', 1]]), { A: '1' });
+  assert.throws(() => parseEnv([['A']]), /名前=値/);
+  assert.throws(() => parseEnv([['1A', 'x']]), { code: 'EINVAL' });
+});
+
+test('コンテナの中では $NAME を置き換える', async () => {
+  assert.equal(await ok('env', inside), 'WHO=a b\n');
+  assert.equal(await ok(`echo $WHO "<\${WHO}>" '$WHO' \\$WHO "\\$WHO" [$NONE] $5`, inside), 'a b <a b> $WHO $WHO $WHO [] $5\n');
+  assert.equal(await ok("exec api sh -c 'echo $WHO'"), 'a b\n');
+  assert.equal(await ok('exec api env'), 'WHO=a b\n');
 });
 
 test('ps、run、stop、start、rm', async () => {
@@ -161,7 +189,6 @@ test('restart、logs、open', async () => {
   assert.match(await ok('logs quiet'), /まだ/);
   assert.equal(await ok('open'), 'open:undefined');
   assert.equal(await ok('open api'), 'open:api');
-  await fails('run -v .:/app api', /open/);
 });
 
 test('edit で、開く場所とファイルを決める', async () => {

@@ -103,6 +103,26 @@ test('フォルダーのサーバーが動き、保存すると反映される',
   await printed('A');
 });
 
+test('container.json の環境変数とボリュームが使え、作り直してもデータが残る', async () => {
+  const app = {
+    'container.json': '{ "servers": { "3000": "main.js" }, "env": { "GREETING": "hi" }, "volumes": ["notes:/data"] }',
+    'main.js': `const top = process.env.GREETING;
+export default { async fetch(request, { env, fs }) {
+  await fs.appendFile('/data/log', 'x');
+  return new Response([top, env.GREETING, await fs.readFile('/data/log', 'utf-8')].join(' '));
+} };`,
+  };
+  await save(app);
+  await type('open');
+  await responds('/@my-app/3000/', 'hi hi x');
+  await type('rm -f my-app');
+  await page.locator('.flow-node').filter({ hasText: 'my-app' }).waitFor({ state: 'detached' });
+  await save({ 'container.json': app['container.json'].replace('hi', 'bye') });
+  await type('open');
+  await printed('my-app を起動しました');
+  await responds('/@my-app/3000/', 'bye bye xx');
+});
+
 test('壊れたコードのエラーが出て、直すと復帰する', async () => {
   await save({ 'server.js': 'export default {' });
   await type('open');

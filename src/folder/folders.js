@@ -61,7 +61,7 @@ export class Folders {
     }
 
     const files = await scanFolder(handle);
-    const { from, servers } = await readProject(files);
+    const { from, servers, env, volumes } = await readProject(files);
     const name = pickName(handle.name, (await this.#engine.ps()).map((c) => c.name));
     const contents = {};
     for (const [path, file] of files) contents[`${APP_DIR}/${path}`] = await readBytes(file);
@@ -69,7 +69,7 @@ export class Folders {
     // 付属のイメージと名前がぶつからないようにする
     const ref = `folder/${name}`;
     await this.#engine.build({ ref, from, files: contents, servers });
-    const container = await this.#engine.create({ name, image: ref, workdir: APP_DIR });
+    const container = await this.#engine.create({ name, image: ref, workdir: APP_DIR, env, volumes });
     await this.#store.put({ id: container.id, handle, stamps: stampsOf(files) });
     await this.#start(container.id);
     await this.#watch(container);
