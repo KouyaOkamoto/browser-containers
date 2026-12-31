@@ -105,6 +105,94 @@ test('コンテナの中からの通信は、そのコンテナから出る', as
   await step('api → api:3001　GET /');
 });
 
+const post = (container, name) => page.evaluate(async ([url, body]) => (await fetch(url, { method: 'POST', body })).status,
+  [`/@${container}/3000/users`, JSON.stringify({ name })]);
+
+test('ボリュームのデータは、コンテナを消しても残る', async () => {
+  await open();
+  await type('run --name first -v users:/data api');
+  await running('first');
+  assert.equal(await post('first', 'Alice'), 201);
+  await type('volume rm users');
+  await printed('使っているコンテナがある', 'error');
+  await type('rm -f first');
+  await node('first').waitFor({ state: 'detached' });
+
+  await type('run --name second -v users:/data api');
+  await running('second');
+  await type('curl http://second:3000/users');
+  await printed('[{"id":1,"name":"Alice"}]');
+  await type('inspect second');
+  await printed('"Volume": "users"');
+  await type('volume inspect users');
+  await printed('"/users.json"');
+  await type('commit second frozen'); // ボリュームの中身は、イメージに入らない
+  await type('run --name third frozen');
+  await running('third');
+  await type('curl http://third:3000/users');
+  await printed('[]');
+  await type('rm -f second');
+  await node('second').waitFor({ state: 'detached' });
+  await type('volume rm users');
+  await type('volume ls');
+  await printed('VOLUME NAME');
+  assert.doesNotMatch(await session().locator('.result').last().textContent(), /users/);
+});
+
+test('別々のタブのコンテナが、同じボリュームに同時に書いても失われない', async () => {
+  await open();
+  for (const name of ['x', 'y']) {
+    await type(`run --name ${name} -v shared:/log api`);
+    await running(name);
+  }
+  await type('stop y');
+  await stopped('y');
+  const id = await page.evaluate(async () => {
+    const { IdbStore } = await import('/src/core/store-idb.js');
+    return (await (await IdbStore.open()).findContainer('y')).id;
+  });
+  const other = await context.newPage();
+  await other.goto(`${origin}/container.html?id=${id}`);
+  await other.locator('#state[data-state=running]').waitFor();
+  const size = await page.evaluate(async () => {
+    const { Engine } = await import('/src/engine.js');
+    const { IdbStore } = await import('/src/core/store-idb.js');
+    const engine = new Engine(await IdbStore.open());
+    const ids = (await engine.ps()).filter((c) => ['x', 'y'].includes(c.name)).map((c) => c.id);
+    await Promise.all(Array.from({ length: 60 }, (_, i) => engine.fs(ids[i % 2], 'appendFile', '/log/all', 'x')));
+    return (await engine.fs(ids[0], 'stat', '/log/all')).size;
+  });
+  assert.equal(size, 60);
+  await other.locator('#files').getByText('ボリューム（shared）').waitFor();
+});
+
+test('以前の版で作ったデータを、そのまま使える', async () => {
+  await page.goto(`${origin}/package.json`);
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('browser-containers', 1);
+    request.onerror = reject;
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      for (const name of ['blobs', 'upper', 'upperBodies']) db.createObjectStore(name);
+      db.createObjectStore('layers', { keyPath: 'id' });
+      db.createObjectStore('images', { keyPath: 'ref' });
+      const containers = db.createObjectStore('containers', { keyPath: 'id' });
+      containers.createIndex('name', 'name', { unique: true });
+      containers.add({ id: 'old1', name: 'old', image: 'api', layers: [], servers: {}, created: 1 });
+    };
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  }));
+  await open();
+  await type('start old');
+  await running('old');
+  await type('exec old env');
+  await type('inspect old');
+  await printed('"Mounts": []');
+  await type('volume create v');
+  await type('volume ls');
+  await printed('VOLUME NAME');
+});
+
 test('コンテナを止めるとタブに反映され、消すとタブも閉じる', async () => {
   await open();
   await enter('api');

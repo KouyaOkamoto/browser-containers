@@ -3,7 +3,7 @@ import { ContainerError } from '../core/errors.js';
 import { emit } from '../core/events.js';
 import { callFs } from '../core/fs-protocol.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
-import { OverlayFS } from '../core/overlay-fs.js';
+import { MountedFS } from '../core/mounted-fs.js';
 import { announceListening } from '../core/reload.js';
 import { ServerProcess } from './server-process.js';
 
@@ -50,8 +50,8 @@ export class ContainerHost {
       const info = await this.#store.getContainer(id);
       if (!info) throw new ContainerError('ENOCONTAINER', `コンテナがありません: ${id}`);
       const log = (type, detail) => emit(type, { container: info.name, ...detail });
-      const fs = await OverlayFS.open({
-        store: this.#store, containerId: id, layerIds: info.layers, emit: log,
+      const fs = await MountedFS.open({
+        store: this.#store, containerId: id, layerIds: info.layers, mounts: info.mounts, emit: log,
       });
       const container = new RunningContainer(info, fs, log, async () => {
         this.#running.delete(id);

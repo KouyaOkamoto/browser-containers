@@ -9,6 +9,7 @@ export class MemoryStore {
   #layers = new Map();
   #images = new Map();
   #containers = new Map();
+  #volumes = new Map();
   #upper = new Map(); // containerId → Map(path → { entry, body })
 
   async getBlob(hash) { return this.#blobs.get(hash)?.slice(); }
@@ -23,21 +24,37 @@ export class MemoryStore {
   async putImage(image) { this.#images.set(image.ref, structuredClone(image)); }
   async listImages() { return structuredClone([...this.#images.values()]); }
 
+  /** 使うボリュームがなければ、一緒に作る。 */
   async addContainer(container) {
     if (await this.findContainer(container.name)) {
       throw new ContainerError('EEXIST', `同じ名前のコンテナがあります: ${container.name}`);
     }
     this.#containers.set(container.id, structuredClone(container));
+    for (const { volume } of container.mounts ?? []) await this.addVolume({ name: volume, created: container.created });
   }
   async getContainer(id) { return structuredClone(this.#containers.get(id)); }
   async findContainer(name) {
     return structuredClone([...this.#containers.values()].find((c) => c.name === name));
   }
   async listContainers() { return structuredClone([...this.#containers.values()]); }
-  /** コンテナの情報と書き込み層をまとめて消す。 */
+  /** コンテナの情報と書き込み層をまとめて消す。ボリュームは残る。 */
   async deleteContainer(id) {
     this.#containers.delete(id);
     this.#upper.delete(id);
+  }
+
+  /** すでにあれば、何もしない。 */
+  async addVolume(volume) {
+    if (!this.#volumes.has(volume.name)) this.#volumes.set(volume.name, structuredClone(volume));
+  }
+  async listVolumes() { return structuredClone([...this.#volumes.values()]); }
+  /** 使っているコンテナ（停止中も含む）があれば消さず、その名前を返す。 @param id 中身の保存に使っているID */
+  async deleteVolume(name, id) {
+    const users = [...this.#containers.values()].filter((c) => c.mounts?.some((m) => m.volume === name)).map((c) => c.name);
+    if (users.length) return users;
+    this.#volumes.delete(name);
+    this.#upper.delete(id);
+    return [];
   }
 
   async listUpper(containerId) {

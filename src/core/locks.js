@@ -42,6 +42,11 @@ export function acquire(name, options = {}) {
   });
 }
 
+/** ロックを取っている間だけ task を実行する。 @param mode 'exclusive' | 'shared' */
+export function withLock(name, mode, task) {
+  return navigator.locks.request(name, { mode }, task);
+}
+
 /** 直前に閉じたタブの解放が遅れることがあるので、少しだけ待って取り直す。 */
 export async function acquireRun(containerId) {
   for (let attempt = 0; ; attempt++) {

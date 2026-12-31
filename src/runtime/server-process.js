@@ -40,7 +40,7 @@ export class ServerProcess {
       if (this.state === 'starting') this.#setState('failed');
     };
     this.#worker.postMessage({
-      type: 'init', container: container.name, port, source: appUrl(`@@fs/${container.id}${entry}`),
+      type: 'init', container: container.name, port, env: container.env ?? {}, source: appUrl(`@@fs/${container.id}${entry}`),
     });
   }
 

@@ -28,8 +28,9 @@ const refresh = coalesce(async () => {
   )));
   const files = await container.fs.inspect();
   $('#files').replaceChildren(...files.filter((f) => f.type !== 'dir').map((file) => {
-    const layer = info.layers.indexOf(file.layer) + 1;
-    const where = file.source === 'upper' ? '書き込み層' : `レイヤー${layer}（${file.layer.slice(0, 8)}）`;
+    const where = file.source === 'upper' ? '書き込み層'
+      : file.source === 'volume' ? `ボリューム（${file.volume}）`
+        : `レイヤー${info.layers.indexOf(file.layer) + 1}（${file.layer.slice(0, 8)}）`;
     const tr = row(file.path, file.type === 'whiteout' ? '-' : String(file.size),
       file.type === 'whiteout' ? '書き込み層で削除済み' : where);
     tr.className = file.type;

@@ -11,6 +11,7 @@ const HELP = `使えるコマンド
   echo 文字        結果は > パス で書き込み、>> パス で追記できる
   curl [-i] [-X メソッド] [-d 本文] http://コンテナ:ポート/パス
                    localhost はこのコンテナ自身を指す
+  env              環境変数の一覧。$NAME と書くと値に置き換わる
   npm install [パッケージ]   npm uninstall パッケージ   npm ls
   clear            表示を消す
   exit             このタブを閉じる`;
@@ -48,7 +49,7 @@ export class ContainerShell {
 
   /** 1行を解釈して実行する。使える記号は、最後の「> パス」と「>> パス」だけ。 */
   async evaluate(line) {
-    const tokens = tokenize(line);
+    const tokens = tokenize(line, this.#container.env ?? {});
     if (!tokens.length) return '';
     const at = tokens.findIndex((token) => typeof token !== 'string');
     if (at === -1) return this.execute(tokens[0], tokens.slice(1));
@@ -119,6 +120,8 @@ export class ContainerShell {
       }
       case 'echo':
         return `${args.join(' ')}\n`;
+      case 'env':
+        return Object.entries(this.#container.env ?? {}).map(([name, value]) => `${name}=${value}\n`).join('');
       case 'curl':
         await this.#fs('exists', '/'); // 停止中のコンテナからは送れないようにする
         return curl(args, { fetch: this.#fetch, from: this.#container.name });
