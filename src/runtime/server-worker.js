@@ -43,6 +43,16 @@ function createContext({ container, port, env }) {
   });
 }
 
+/** fetch('http://api:3000/users') のような、Dockerと同じ書き方でもコンテナを呼べるようにする。 */
+function resolveContainerUrl(input, self) {
+  const url = new URL(input instanceof Request ? input.url : input, location.href);
+  const isContainer = url.protocol === 'http:' && url.origin !== location.origin && /^[a-z0-9][a-z0-9_-]*$/.test(url.hostname);
+  if (!isContainer) return input;
+  const name = url.hostname === 'localhost' ? self : url.hostname;
+  const target = new URL(`../../@${name}/${url.port || 80}${url.pathname}${url.search}`, import.meta.url);
+  return input instanceof Request ? new Request(target, input) : target;
+}
+
 const NODE_MODULES = new Set(['assert', 'buffer', 'child_process', 'crypto', 'events', 'fs', 'fs/promises',
   'http', 'https', 'net', 'os', 'path', 'process', 'stream', 'url', 'util', 'worker_threads', 'zlib']);
 
@@ -60,6 +70,8 @@ async function init(message) {
     ctx = createContext(message);
     // Node.js向けの書き方でも環境変数を読めるようにする。browser は、Node.jsと間違えられないための印
     globalThis.process = { env: { ...message.env }, browser: true };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, options) => originalFetch(resolveContainerUrl(input, message.container), options);
     const module = await import(message.source);
     if (typeof module.default?.fetch !== 'function') {
       throw new Error('export default { fetch(request, ctx) {} } の形にしてください');

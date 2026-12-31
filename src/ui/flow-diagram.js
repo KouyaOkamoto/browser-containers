@@ -17,7 +17,11 @@ const svg = (tag, attributes = {}, ...children) => {
   return node;
 };
 
-const shorten = (name) => (name.length > MAX_TITLE ? `${name.slice(0, MAX_TITLE - 1)}…` : name);
+/** Composeのコンテナは プロジェクト-サービス という名前なので、見分けの付く後ろ側を残す。 */
+const shorten = (name, keepsEnd) => {
+  if (name.length <= MAX_TITLE) return name;
+  return keepsEnd ? `…${name.slice(1 - MAX_TITLE)}` : `${name.slice(0, MAX_TITLE - 1)}…`;
+};
 
 /**
  * net.request / net.response イベントを、起きた順に1つずつゆっくり再生する図。
@@ -40,7 +44,7 @@ export class FlowDiagram {
       svg('rect', { x: -28, y: -12, width: 56, height: 24, rx: 12 }), svg('text', { y: 4 }));
   }
 
-  /** @param containers 右側に並べる [{ name, running, ports: [{ port, href }] }] */
+  /** @param containers 右側に並べる [{ name, project?, running, ports: [{ port, href }] }] */
   setContainers(containers) {
     const layout = JSON.stringify(containers.map(({ name, ports }) => [name, ports]));
     if (layout !== this.#layout) {
@@ -59,7 +63,7 @@ export class FlowDiagram {
     const boxes = [
       { ...BROWSER, y: height / 2, ports: [] },
       { ...GATEWAY, y: height / 2, ports: [] },
-      ...containers.map(({ name, ports }, i) => ({ id: name, title: name, x: 590, y: gap * (i + 0.5), ports })),
+      ...containers.map(({ name, project, ports }, i) => ({ id: name, title: name, project, x: 590, y: gap * (i + 0.5), ports })),
     ];
     const lines = boxes.filter((b) => b.id !== GATEWAY.id).map((b) => svg('line', {
       x1: GATEWAY.x, y1: height / 2, x2: b.x, y2: b.y, class: 'flow-line',
@@ -81,11 +85,11 @@ export class FlowDiagram {
   }
 
   /** 箱の本体。ポートのリンクとは別に押せるよう、分けておく。 */
-  #body({ id, title, ports }) {
+  #body({ id, title, project, ports }) {
     const shapes = [
       svg('title', {}, title),
       svg('rect', { x: -65, y: -30, width: 130, height: 60, rx: 8 }),
-      svg('text', { y: ports.length ? -3 : 5, class: 'flow-title' }, shorten(title)),
+      svg('text', { y: ports.length ? -3 : 5, class: 'flow-title' }, shorten(title, project)),
     ];
     if (id === GATEWAY.id) return svg('g', {}, ...shapes);
     const body = svg('g', {

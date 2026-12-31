@@ -1,0 +1,18 @@
+# 画面とAPIの2つのコンテナを、まとめて動かす例。
+# 「ブラウザ」のターミナルで open と打ち、このフォルダーを選ぶ。
+services:
+  web:
+    build: ./web
+    depends_on:
+      - api
+
+  api:
+    build: ./api
+    environment:
+      GREETING: こんにちは
+    volumes:
+      - data:/data
+
+# compose down しても残る。消すときは compose down -v
+volumes:
+  data:

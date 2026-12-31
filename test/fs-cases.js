@@ -175,7 +175,7 @@ export const cases = {
   'ボリュームのエラーは、コンテナから見たパスで伝える': async (store) => {
     const fs = await mounted(store, 'c1', ['v:/data/deep', 'fixed:/ro:ro']);
     const error = await fs.readFile('/data/deep/none').catch((e) => e);
-    equal([error.code, error.message.endsWith(': /data/deep/none')], ['ENOENT', true]);
+    equal(error.message, 'ENOENT: 見つかりません: /data/deep/none');
     await fails(fs.writeFile('/ro/x', ''), 'EROFS');
     await fails(fs.rm('/ro/x'), 'EROFS');
     equal(await fs.readdir('/ro'), []);

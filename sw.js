@@ -95,19 +95,37 @@ async function describeSender(clientId) {
   return `${url.searchParams.get('container')}:${url.searchParams.get('port')}`;
 }
 
-async function forward({ request, clientId }, name, port, path) {
+/** 送信元がComposeのコンテナなら、同じプロジェクトのサービス名を優先して、呼ばれたコンテナを探す。 */
+async function resolve(name, sender) {
+  const store = await openStore();
+  const project = sender && (await store.findContainer(sender))?.compose?.project;
+  const sibling = project && await store.findContainer(`${project}-${name}`);
+  return sibling && sibling.compose?.project === project ? sibling : store.findContainer(name);
+}
+
+async function forward({ request, clientId }, calledName, port, path) {
+  const from = request.headers.get(SENDER_HEADER) ?? await describeSender(clientId);
+  // コンテナの画面から出た通信は、表示上はブラウザからだが、名前はそのコンテナの側で解決する
+  const sender = from === 'browser'
+    ? containerPage(clientId ? (await self.clients.get(clientId))?.url : request.referrer)?.name
+    : from.split(':')[0];
+  let container;
+  let response;
+  try {
+    container = await resolve(calledName, sender);
+  } catch (error) {
+    response = failure(502, 'gateway', `転送に失敗しました: ${error.message}`);
+  }
+  const name = container?.name ?? calledName;
+  const isPage = request.mode === 'navigate' && request.method === 'GET';
+  // 開き直したときにも同じコンテナに届くよう、画面のURLは本当の名前にする
+  if (isPage && name !== calledName) return Response.redirect(new URL(`@${name}/${port}${path}`, SCOPE), 307);
+
   // id で、同時に流れるリクエストとレスポンスの対応を取れる
-  const target = {
-    id: crypto.randomUUID(),
-    from: request.headers.get(SENDER_HEADER) ?? await describeSender(clientId),
-    container: name,
-    port,
-    method: request.method,
-    path,
-  };
+  const target = { id: crypto.randomUUID(), from, container: name, port, method: request.method, path };
   const started = performance.now();
   emit('net.request', target);
-  const response = await dispatch(request, name, port, path).catch((error) => (
+  response ??= await dispatch(request, container, name, port, path).catch((error) => (
     failure(502, 'gateway', `転送に失敗しました: ${error.message}`)
   ));
   emit('net.response', {
@@ -117,12 +135,10 @@ async function forward({ request, clientId }, name, port, path) {
     ms: Math.round(performance.now() - started),
   });
   // フォームの送信結果は、読み直すと再送信になるので対象にしない
-  const isPage = request.mode === 'navigate' && request.method === 'GET';
   return isPage ? addReloader(response, { container: name, port }) : response;
 }
 
-async function dispatch(request, name, port, path) {
-  const container = await (await openStore()).findContainer(name);
+async function dispatch(request, container, name, port, path) {
   if (!container) return failure(502, 'name-not-found', `${name} という名前のコンテナはありません`);
   const client = await findClient(container.id);
   if (!client) return failure(502, 'not-running', `${name} は停止しています`);

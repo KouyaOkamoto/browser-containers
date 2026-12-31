@@ -93,7 +93,7 @@ export class MountedFS {
     } catch (error) {
       if (!(error instanceof ContainerError)) throw error;
       // ボリュームの中でのパスを、コンテナから見たパスに直す
-      const message = error.message.replace(/: \/(.*)$/s, (_, rest) => `: ${mount.path}${rest && `/${rest}`}`);
+      const message = error.detail.replace(/: \/(.*)$/s, (_, rest) => `: ${mount.path}${rest && `/${rest}`}`);
       throw new ContainerError(error.code, message);
     }
   }

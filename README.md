@@ -80,6 +80,32 @@ $ curl http://api3:3000/users
 - 画面の再読み込みでは、入力中の内容などは消えます。サーバーの起動に失敗したときは、前の画面のまま残ります。
 - `console.log` の内容は `logs コンテナ` で見られます。起動時などのエラーは自動で表示されます。
 
+### 複数のコンテナをまとめて動かす（Compose）
+
+`compose.yaml` のあるフォルダーを `open` すると、中に書いたコンテナがまとめて動きます。試すには、付属の [examples/memo](examples/memo) を選んでください。
+
+```yaml
+services:
+  web:
+    build: ./web          # フォルダー。中身の決まりは、1つだけ動かすときと同じ
+    depends_on: [api]
+  api:
+    build: ./api
+    environment:
+      GREETING: こんにちは
+    volumes:
+      - data:/data
+volumes:
+  data:
+```
+
+- コンテナの名前は `memo-api` のように、フォルダー名とサービス名をつないだものになります。
+- 同じ `compose.yaml` の中では、サービス名で呼べます。サーバーからは `fetch('http://api:3000/')`、画面からは `fetch('/@api/3000/')` です。
+- コードの変更は自動で反映されます。`compose.yaml` を変えたときは `compose up` と打つと、変わったコンテナだけを作り直します。
+- `compose down` で消します。ボリュームのデータは残ります（`compose down -v` で一緒に消します）。
+- ほかに `compose ps` `logs` `stop` `start` `restart` `ls` があります。プロジェクトが複数あるときは `compose -p memo up` のように選びます。
+- 使えるのは `build` `image` `environment` `volumes` `depends_on` です。`ports` などは読み飛ばします。`command`、`env_file`、`${名前}` の置き換えなどはエラーになります。
+
 ### npmパッケージを使う
 
 `package.json` の `dependencies` に書くと、起動時と保存時に自動で入ります。`import { Hono } from 'hono'` のように、名前で読み込めます。
@@ -151,10 +177,11 @@ npm test
 | `src/runtime/` | タブの中でコンテナとサーバーを動かす部分（画面に依存しない） |
 | `src/engine.js` | create / ps / stop / rm / commit |
 | `src/shell/` | ターミナルのコマンドの解釈。コンテナの外用と中用がある（画面に依存しない） |
+| `src/compose/` | `compose.yaml` の読み取りと、複数のコンテナの起動 |
 | `src/folder/` | 手元のフォルダーの読み込みと監視 |
 | `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |
-| `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase） |
+| `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase、js-yaml） |
 | `src/editor/` | ブラウザの中のエディター（VS Codeとのつなぎ込み） |
 | `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |
 | `sw.js` | 名前とポートから、該当するタブへ通信を渡すService Worker |
