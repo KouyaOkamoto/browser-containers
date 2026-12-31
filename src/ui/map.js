@@ -1,5 +1,6 @@
+import { Compose, isComposeProject } from '../compose/compose.js';
 import { onEvent } from '../core/events.js';
-import { Folders } from '../folder/folders.js';
+import { Folders, pickFolder } from '../folder/folders.js';
 import { ContainerHost } from '../runtime/container-host.js';
 import { appUrl } from '../runtime/service-worker-client.js';
 import { ContainerShell } from '../shell/container-shell.js';
@@ -97,8 +98,9 @@ const watch = exitWatcher(() => refresh());
 const refresh = coalesce(async () => {
   containers = await engine.ps();
   containers.filter((c) => c.running).forEach(watch);
-  map.setContainers(containers.map(({ name, servers, running }) => ({
+  map.setContainers(containers.map(({ name, servers, running, compose }) => ({
     name,
+    project: compose?.project,
     running,
     ports: Object.keys(servers).map((port) => ({ port, href: appUrl(`@${name}/${port}/`) })),
   })));
@@ -128,12 +130,19 @@ const ready = (async () => {
   engine = created;
   host = new ContainerHost(store, clientId);
   folders = await Folders.create({ engine, start, notify });
+  const compose = await Compose.create({ engine, start, folders, notify });
   shell = new HostShell({
     engine,
     start,
     attach,
     openEditor,
-    openFolder: (container) => (container ? folders.reopen(container) : folders.open()),
+    compose,
+    openFolder: async (container) => {
+      if (container) return folders.reopen(container);
+      const handle = await pickFolder();
+      if (!handle) return 'キャンセルしました';
+      return await isComposeProject(handle) ? compose.open(handle) : folders.open(handle);
+    },
     logs: (name) => logs.get(name)?.join('\n'),
   });
   onEvent((event) => {

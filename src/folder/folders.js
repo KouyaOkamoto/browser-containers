@@ -16,6 +16,19 @@ const READ = { mode: 'read' };
 const stampsOf = (files) => Object.fromEntries([...files].map(([path, file]) => [path, stampOf(file)]));
 const summarize = (paths) => paths.slice(0, 3).join('、') + (paths.length > 3 ? ` ほか${paths.length - 3}件` : '');
 
+/** フォルダーを選んでもらう。利用者の操作の直後に呼ぶこと。 @returns キャンセルされたら undefined */
+export async function pickFolder() {
+  if (!globalThis.showDirectoryPicker) {
+    throw new ContainerError('ENOSYS', 'このブラウザはフォルダーの読み込みに対応していません。PC版のChromeかEdgeを使ってください');
+  }
+  try {
+    return await showDirectoryPicker(READ);
+  } catch (error) {
+    if (error.name === 'AbortError') return undefined;
+    throw error;
+  }
+}
+
 /**
  * 手元のフォルダーをコンテナにし、変更を写し続ける。
  * 写すのはフォルダーからコンテナへの一方向だけで、フォルダーには書き込まない。
@@ -42,39 +55,38 @@ export class Folders {
     return folders;
   }
 
-  /** フォルダーを選んでもらい、コンテナにする。利用者の操作の直後に呼ぶこと。 */
-  async open() {
-    if (!globalThis.showDirectoryPicker) {
-      throw new ContainerError('ENOSYS', 'このブラウザはフォルダーの読み込みに対応していません。PC版のChromeかEdgeを使ってください');
-    }
-    let handle;
-    try {
-      handle = await showDirectoryPicker(READ);
-    } catch (error) {
-      if (error.name === 'AbortError') return 'キャンセルしました';
-      throw error;
-    }
+  /** 選ばれたフォルダーをコンテナにする。前にも開いたフォルダーなら、監視を再開する。 */
+  async open(handle) {
+    const containers = await this.#engine.ps();
     for (const link of await this.#store.list()) {
-      if (!await link.handle.isSameEntry(handle)) continue;
-      const linked = (await this.#engine.ps()).find((c) => c.id === link.id);
-      if (linked) return this.reopen(linked);
+      const linked = containers.find((c) => c.id === link.id);
+      if (linked && !linked.compose && await link.handle.isSameEntry(handle)) return this.reopen(linked);
     }
-
     const files = await scanFolder(handle);
-    const { from, servers, env, volumes } = await readProject(files);
-    const name = pickName(handle.name, (await this.#engine.ps()).map((c) => c.name));
+    const config = await readProject(files);
+    const name = pickName(handle.name, containers.map((c) => c.name));
+    const container = await this.add({ name, handle, files, config });
+    const ports = Object.keys(container.servers).map((port) => `:${port}`).join(' ');
+    return `${name} を起動しました（${ports}、${files.size}ファイル）。保存すると自動で反映します`;
+  }
+
+  /**
+   * フォルダーからコンテナを作って起動し、監視を始める。
+   * @param files scanFolder の結果
+   * @param config readProject の結果
+   */
+  async add({ name, handle, files, config: { from, servers, env, volumes }, compose }) {
     const contents = {};
     for (const [path, file] of files) contents[`${APP_DIR}/${path}`] = await readBytes(file);
     await this.#installPackages(name, draftProject(contents, APP_DIR), from === 'static');
     // 付属のイメージと名前がぶつからないようにする
     const ref = `folder/${name}`;
     await this.#engine.build({ ref, from, files: contents, servers });
-    const container = await this.#engine.create({ name, image: ref, workdir: APP_DIR, env, volumes });
+    const container = await this.#engine.create({ name, image: ref, workdir: APP_DIR, env, volumes, compose });
     await this.#store.put({ id: container.id, handle, stamps: stampsOf(files) });
     await this.#start(container.id);
     await this.#watch(container);
-    const ports = Object.keys(container.servers).map((port) => `:${port}`).join(' ');
-    return `${name} を起動しました（${ports}、${files.size}ファイル）。保存すると自動で反映します`;
+    return container;
   }
 
   /** すでにあるコンテナの監視を再開する。ブラウザが許可を求めることがある。 */
@@ -93,6 +105,7 @@ export class Folders {
   /** ページを開き直したとき、許可が残っているフォルダーの監視を再開する。 */
   async resume() {
     const containers = await this.#engine.ps();
+    const expired = new Set(); // Composeでは、プロジェクトごとに1度だけ知らせる
     for (const { id, handle } of await this.#store.list()) {
       const container = containers.find((c) => c.id === id);
       if (!container) {
@@ -100,9 +113,12 @@ export class Folders {
       } else if (await handle.queryPermission(READ) === 'granted') {
         if (await this.#watch(container)) await this.#watching.get(id).sync();
       } else {
-        this.#notify(`${container.name} のフォルダーは、許可が切れたため監視していません。open ${container.name} で再開できます`);
+        expired.add(container.compose
+          ? `${container.compose.project} のフォルダーは、許可が切れたため監視していません。compose -p ${container.compose.project} up で再開できます`
+          : `${container.name} のフォルダーは、許可が切れたため監視していません。open ${container.name} で再開できます`);
       }
     }
+    for (const message of expired) this.#notify(message);
   }
 
   /** コンテナの一覧が変わったときに呼ぶ。消えたものは忘れ、起動したものには溜まった変更を写す。 */
@@ -204,7 +220,8 @@ export class Folders {
     await this.#engine.restartServers(id);
     this.#notify(`${name}: ${summarize([...changed, ...removed])} の変更を反映しました`);
     if (changed.includes(CONFIG)) {
-      this.#notify(`${name}: ${CONFIG} の変更は、rm -f ${name} してから open し直すと反映されます`);
+      const project = (await this.#engine.ps()).find((c) => c.id === id)?.compose?.project;
+      this.#notify(`${name}: ${CONFIG} の変更は、${project ? `compose -p ${project} up と打つ` : `rm -f ${name} してから open し直す`}と反映されます`);
     }
   }
 }

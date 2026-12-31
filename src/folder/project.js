@@ -41,7 +41,7 @@ async function readConfig(files) {
       throw new ContainerError('EINVAL', `${APP_DIR} はフォルダーの中身が入る場所なので、ボリュームは置けません`);
     }
   } catch (error) {
-    throw invalid(error.message);
+    throw invalid(error.detail);
   }
   if (!servers || typeof servers !== 'object' || !Object.keys(servers).length) {
     throw invalid('servers に { "3000": "server.js" } の形で書いてください');

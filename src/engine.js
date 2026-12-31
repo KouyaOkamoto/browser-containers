@@ -27,10 +27,11 @@ export class Engine {
   /**
    * 書き込み層を持つコンテナを作る。起動は、このIDを指定して別に行う。
    * @param workdir ターミナルで入ったときの、最初のディレクトリ
+   * @param compose Composeで作るとき { project, service, hash }
    * @param env 環境変数 { 名前: 値 }
    * @param volumes ['ボリューム名:/パス'] か ['ボリューム名:/パス:ro']。なければ作る
    */
-  async create({ name, image: ref, workdir = '/', env = {}, volumes = [] }) {
+  async create({ name, image: ref, workdir = '/', env = {}, volumes = [], compose }) {
     if (!NAME.test(name)) {
       throw new ContainerError('EINVAL', `名前に使えるのは英小文字、数字、_ . - です: ${name}`);
     }
@@ -46,6 +47,7 @@ export class Engine {
       workdir,
       env: parseEnv(Object.entries(env)),
       mounts: parseMounts(volumes),
+      ...(compose && { compose }),
       created: Date.now(),
     };
     await this.#store.addContainer(container);
@@ -53,7 +55,7 @@ export class Engine {
     return container;
   }
 
-  /** [{ name, created, usedBy: [コンテナ名] }] */
+  /** [{ name, created, project?, usedBy: [コンテナ名] }] */
   async volumes() {
     const [volumes, containers] = await Promise.all([this.#store.listVolumes(), this.#store.listContainers()]);
     return volumes.map((volume) => ({
@@ -62,9 +64,10 @@ export class Engine {
     }));
   }
 
-  async createVolume(name) {
+  /** すでにあれば何もしない。 @param project Composeで作るときのプロジェクト名 */
+  async createVolume(name, { project } = {}) {
     assertVolumeName(name);
-    await this.#store.addVolume({ name, created: Date.now() });
+    await this.#store.addVolume({ name, created: Date.now(), ...(project && { project }) });
   }
 
   async #getVolume(name) {
