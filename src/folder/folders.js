@@ -6,6 +6,8 @@ import { parentOf } from '../core/overlay-fs.js';
 import { Cdn } from '../npm/cdn.js';
 import { readManifest, syncPackages } from '../npm/packages.js';
 import { containerProject, draftProject } from '../npm/project.js';
+import { installRequirements, parseRequirements } from '../python/pip.js';
+import { RUNTIME_FILE } from '../python/runtime.js';
 import { LinkStore } from './link-store.js';
 import { APP_DIR, CONFIG, readProject } from './project.js';
 import { diffFiles, readBytes, sameBytes, scanFolder, stampOf } from './scan.js';
@@ -15,6 +17,19 @@ import { watchFolder } from './watch.js';
 const READ = { mode: 'read' };
 const stampsOf = (files) => Object.fromEntries([...files].map(([path, file]) => [path, stampOf(file)]));
 const summarize = (paths) => paths.slice(0, 3).join('、') + (paths.length > 3 ? ` ほか${paths.length - 3}件` : '');
+
+/** イメージにする前の中身を、コンテナのファイルと同じ呼び方で扱う。@param base もとのイメージのファイル */
+const draftFiles = (contents, base) => async (method, path, ...args) => {
+  const isOwn = Object.hasOwn(contents, path);
+  if (method === 'writeFile') contents[path] = args[0];
+  else if (method === 'rm') delete contents[path];
+  else if (method === 'exists') return isOwn || base.exists(path);
+  else if (method === 'readFile') {
+    if (!isOwn) return base.readFile(path, ...args);
+    return args[0] && typeof contents[path] !== 'string' ? new TextDecoder(args[0]).decode(contents[path]) : contents[path];
+  }
+  return undefined; // ディレクトリは、ファイルと一緒に作られる
+};
 
 /** フォルダーを選んでもらう。利用者の操作の直後に呼ぶこと。 @returns キャンセルされたら undefined */
 export async function pickFolder() {
@@ -79,6 +94,7 @@ export class Folders {
     const contents = {};
     for (const [path, file] of files) contents[`${APP_DIR}/${path}`] = await readBytes(file);
     await this.#installPackages(name, draftProject(contents, APP_DIR), from === 'static');
+    await this.#installRequirements(name, draftFiles(contents, await this.#engine.openImage(from)));
     // 付属のイメージと名前がぶつからないようにする
     const ref = `folder/${name}`;
     await this.#engine.build({ ref, from, files: contents, servers });
@@ -191,6 +207,19 @@ export class Folders {
     }
   }
 
+  /** requirements.txt のパッケージを入れる。Pythonのイメージでなければ何もしない。 */
+  async #installRequirements(name, fs) {
+    try {
+      if (!await fs('exists', RUNTIME_FILE)) return;
+      const path = `${APP_DIR}/requirements.txt`;
+      const requirements = await fs('exists', path) ? parseRequirements(await fs('readFile', path, 'utf-8')) : [];
+      const added = await installRequirements(fs, requirements, { onStart: () => this.#notify(`${name}: パッケージを入れています…`) });
+      if (added?.length) this.#notify(`${name}: パッケージを入れました（${added.join('、')}）`);
+    } catch (error) {
+      this.#notify(`${name}: パッケージを入れられませんでした（${error.detail ?? error.message}）`, { error: true });
+    }
+  }
+
   async #sync(id, name) {
     const link = await this.#store.get(id);
     if (!link) return;
@@ -216,6 +245,9 @@ export class Folders {
     if ([...changed, ...removed].some((path) => isModule(path) || /\.html$|^(package|tsconfig)\.json$/.test(path))) {
       const isStatic = Object.values((await this.#engine.ps()).find((c) => c.id === id)?.servers ?? {}).includes('/lib/static.js');
       await this.#installPackages(name, containerProject(this.#engine, id, APP_DIR), isStatic);
+    }
+    if ([...changed, ...removed].includes('requirements.txt')) {
+      await this.#installRequirements(name, (method, ...args) => this.#engine.fs(id, method, ...args));
     }
     await this.#engine.restartServers(id);
     this.#notify(`${name}: ${summarize([...changed, ...removed])} の変更を反映しました`);

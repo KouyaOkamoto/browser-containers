@@ -6,12 +6,17 @@ import { addReloader } from './src/core/reload.js';
 import { IdbStore } from './src/core/store-idb.js';
 
 const TIMEOUT = 10_000;
+// Pythonなどは、起動に数秒かかる。起動中だと分かったら、ここまで待つ
+const START_TIMEOUT = 60_000;
 const SCOPE = new URL('./', self.location.href);
 const SERVER = /^@([a-z0-9][a-z0-9_.-]*)\/(\d+)(\/.*)?$/;
 // コンテナの中のターミナルから送るときに、送信元の名前を伝えるヘッダー
 const SENDER_HEADER = 'x-container-from';
 // サーバーのソースを、コンテナのファイルシステムから import するための内部用の経路
 const SOURCE = /^@@fs\/([0-9a-f]+)(\/.*)$/;
+
+// Pythonなどの実行環境。取得はページが済ませ、ここでは保存したものを返すだけ（src/python/runtime.js）
+const RUNTIME = /^@@runtime\//;
 
 let store;
 const openStore = () => (store ??= IdbStore.open().catch((error) => { store = undefined; throw error; }));
@@ -36,6 +41,10 @@ self.addEventListener('fetch', (event) => {
     : url.pathname.slice(1);
   const source = SOURCE.exec(path);
   if (source) return event.respondWith(readSource(source[1], decodeURIComponent(source[2])));
+  if (RUNTIME.test(path)) {
+    event.respondWith(caches.match(url.href).then((found) => found ?? failure(404, 'runtime', '実行環境がありません')));
+    return;
+  }
   const server = SERVER.exec(path);
   if (server) {
     const [, name, port, rest = '/'] = server;
@@ -79,8 +88,17 @@ async function findClient(containerId) {
 function ask(client, message, transfer = []) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
-    const timer = setTimeout(() => { port1.close(); resolve(undefined); }, TIMEOUT);
-    port1.onmessage = ({ data }) => { clearTimeout(timer); port1.close(); resolve(data); };
+    const giveUp = () => { port1.close(); resolve(undefined); };
+    let timer = setTimeout(giveUp, TIMEOUT);
+    port1.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      if (data.isStarting) {
+        timer = setTimeout(giveUp, START_TIMEOUT);
+        return;
+      }
+      port1.close();
+      resolve(data);
+    };
     client.postMessage(message, [port2, ...transfer]);
   });
 }
@@ -91,8 +109,8 @@ async function describeSender(clientId) {
   const client = clientId ? await self.clients.get(clientId) : undefined;
   if (!client) return 'browser';
   const url = new URL(client.url);
-  if (!url.pathname.endsWith('/server-worker.js') || !url.searchParams.has('container')) return 'browser';
-  return `${url.searchParams.get('container')}:${url.searchParams.get('port')}`;
+  if (!/\/(server|job)-worker\.js$/.test(url.pathname) || !url.searchParams.get('container')) return 'browser';
+  return [url.searchParams.get('container'), url.searchParams.get('port')].filter(Boolean).join(':');
 }
 
 /** 送信元がComposeのコンテナなら、同じプロジェクトのサービス名を優先して、呼ばれたコンテナを探す。 */
@@ -149,7 +167,7 @@ async function dispatch(request, container, name, port, path) {
     port,
     request: { method: request.method, path, headers: [...request.headers].filter(([key]) => key !== SENDER_HEADER), body },
   }, body ? [body] : []);
-  if (!reply) return failure(504, 'timeout', `${name}:${port} が${TIMEOUT / 1000}秒以内に応答しません`);
+  if (!reply) return failure(504, 'timeout', `${name}:${port} が時間内に応答しません`);
   if (reply.error) return failure(502, reply.error.code, reply.error.message);
   return new Response(reply.body, { status: reply.status, headers: reply.headers });
 }

@@ -9,10 +9,12 @@ const HELP = `使えるコマンド
   rm [-r] パス     mkdir [-p] パス
   edit [パス]      別タブのエディターで開く
   echo 文字        結果は > パス で書き込み、>> パス で追記できる
-  curl [-i] [-X メソッド] [-d 本文] http://コンテナ:ポート/パス
+  curl [-i] [-X メソッド] [-H "名前: 値"] [-d 本文] http://コンテナ:ポート/パス
                    localhost はこのコンテナ自身を指す
   env              環境変数の一覧。$NAME と書くと値に置き換わる
   npm install [パッケージ]   npm uninstall パッケージ   npm ls
+  python ファイル名   python -c "コード"   pip install [-r ファイル] [パッケージ]
+                   python のイメージから作ったコンテナで使える
   A && B           Aが成功したらBを実行する
   clear            表示を消す
   exit             このタブを閉じる`;
@@ -142,6 +144,13 @@ export class ContainerShell {
         return curl(args, { fetch: this.#fetch, from: this.#container.name });
       case 'npm':
         return npm(args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
+      case 'python':
+      case 'python3':
+      case 'pip':
+      case 'pip3': {
+        const commands = await import('../python/pip.js');
+        return commands[command.replace('3', '')](args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
+      }
       default:
         throw new ContainerError('ENOCMD', HOST_COMMANDS.includes(command)
           ? `${command} はコンテナの外のコマンドです。「ブラウザ」のターミナルで実行してください`

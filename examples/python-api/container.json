@@ -1,0 +1,5 @@
+{
+  "from": "python",
+  "servers": { "8000": "main.py" },
+  "volumes": ["notes:/data"]
+}

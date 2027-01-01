@@ -159,7 +159,7 @@ test('Dockerとの違いは、理由を添えて断る', async () => {
   await fails('exec api echo a > /etc/motd', /sh -c/);
   await fails('exec -it api vim', /sh だけ/);
   await fails('run -p 80:80 api', /要りません/);
-  await fails('pull nginx', /レジストリ/);
+  await fails('push nginx', /レジストリ/);
   await fails('ls /', /コンテナを押すと/);
   await fails('constructor', /コマンドがありません/);
   await fails('ps | grep api', /対応していません/);

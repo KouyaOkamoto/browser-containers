@@ -5,7 +5,8 @@ import { unwrap } from './core/fs-protocol.js';
 import { buildImage, commitContainer, saveImage } from './core/image.js';
 import { acquireRun, listAlive, waitForExit, withLock } from './core/locks.js';
 import { volumeId } from './core/mounted-fs.js';
-import { mergeLayers } from './core/overlay-fs.js';
+import { OverlayFS, mergeLayers } from './core/overlay-fs.js';
+import { pullRuntime, readRuntime } from './python/runtime.js';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]*$/;
 const REPLY_TIMEOUT = 5000;
@@ -37,7 +38,23 @@ export class Engine {
     const image = await this.#store.getImage(ref);
     if (image) return image;
     throw new ContainerError('ENOIMAGE',
-      `イメージがありません: ${ref}（Docker Hubのイメージは使えません。JavaScriptのサーバーなら base、静的サイトなら static が使えます）`);
+      `イメージがありません: ${ref}（Docker Hubのイメージは使えません。JavaScriptのサーバーなら base、Pythonなら python、静的サイトなら static が使えます）`);
+  }
+
+  /** イメージの中身を読む。 */
+  async openImage(name) {
+    const { ref, layers } = await this.getImage(name);
+    return OverlayFS.open({ store: this.#store, containerId: `image:${ref}`, layerIds: layers });
+  }
+
+  /**
+   * イメージが使う言語の実行環境を、先に取得しておく。
+   * @returns {{ name?: string, isPulled: boolean }} 実行環境が要らなければ name はない
+   */
+  async pull(name) {
+    const runtime = await readRuntime(await this.openImage(name));
+    if (!runtime) return { isPulled: false };
+    return { name: `Python ${runtime.python}`, isPulled: await pullRuntime(runtime.pyodide) };
   }
 
   async #assertWritable(ref) {

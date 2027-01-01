@@ -1,6 +1,7 @@
 import { loadModule } from '../build/load-module.js';
 import { ContainerError } from '../core/errors.js';
 import { callFs } from '../core/fs-protocol.js';
+import { isPython } from '../python/runtime.js';
 import { appUrl } from './service-worker-client.js';
 
 /** ポート1つを受け持つWorker。暴走しても kill() で止められる。 */
@@ -40,7 +41,8 @@ export class ServerProcess {
       if (this.state === 'starting') this.#setState('failed');
     };
     this.#worker.postMessage({
-      type: 'init', container: container.name, port, env: container.env ?? {}, source: appUrl(`@@fs/${container.id}${entry}`),
+      type: 'init', container: container.name, port, env: container.env ?? {},
+      workdir: container.workdir, entry, source: appUrl(`@@fs/${container.id}${entry}`),
     });
   }
 
@@ -70,6 +72,11 @@ export class ServerProcess {
         : await callFs(this.#fs, message.method, message.args);
       this.#worker.postMessage({ type: 'fs-result', id: message.id, ...result });
     }
+  }
+
+  /** コンテナのファイルが変わったことを伝える。ファイルをメモリに写して使う言語（Python）が必要とする。 */
+  notifyFileChange(path) {
+    if (isPython(this.entry) && ['starting', 'listening'].includes(this.state)) this.#worker.postMessage({ type: 'fs-change', path });
   }
 
   #assertListening() {

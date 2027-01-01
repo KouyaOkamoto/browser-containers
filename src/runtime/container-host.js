@@ -5,6 +5,7 @@ import { callFs } from '../core/fs-protocol.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
 import { MountedFS } from '../core/mounted-fs.js';
 import { announceListening } from '../core/reload.js';
+import { isPython, pullRuntime, readRuntime } from '../python/runtime.js';
 import { ServerProcess } from './server-process.js';
 
 const errorInfo = (error) => ({ code: error.code ?? 'EIO', message: error.message });
@@ -46,14 +47,20 @@ export class ContainerHost {
     const releaseRun = await acquireRun(id);
     if (!releaseRun) throw new ContainerError('ERUNNING', 'このコンテナは別のタブで実行中です');
     let releaseAlive;
+    let container;
     try {
       const info = await this.#store.getContainer(id);
       if (!info) throw new ContainerError('ENOCONTAINER', `コンテナがありません: ${id}`);
       const log = (type, detail) => emit(type, { container: info.name, ...detail });
       const fs = await MountedFS.open({
-        store: this.#store, containerId: id, layerIds: info.layers, mounts: info.mounts, emit: log,
+        store: this.#store, containerId: id, layerIds: info.layers, mounts: info.mounts,
+        emit: (type, detail) => {
+          log(type, detail);
+          if (type !== 'fs.copy-up') container?.notifyFileChange(detail.path);
+        },
       });
-      const container = new RunningContainer(info, fs, log, async () => {
+      if (Object.values(info.servers).some(isPython)) await this.#preparePython(fs);
+      container = new RunningContainer(info, fs, log, async () => {
         this.#running.delete(id);
         // 停止を待つ側がすぐ削除や再起動をできるよう、実行権を先に返す
         await releaseRun();
@@ -73,6 +80,12 @@ export class ContainerHost {
     }
   }
 
+  async #preparePython(fs) {
+    const runtime = await readRuntime(fs);
+    if (!runtime) throw new ContainerError('ENOPYTHON', 'Pythonのサーバーは、python のイメージから作ってください（Dockerfile なら FROM python）');
+    await pullRuntime(runtime.pyodide, { onPull: () => emit('runtime.pull', { name: `Python ${runtime.python}` }) });
+  }
+
   async #onRequest({ data, ports: [port] }) {
     if (!port) return;
     const container = this.#running.get(data.id);
@@ -81,6 +94,7 @@ export class ContainerHost {
       if (data.type === 'source') {
         port.postMessage({ body: await container.readSource(data.path) });
       } else if (data.type === 'request') {
+        if (container.isStarting(data.port)) port.postMessage({ isStarting: true });
         const reply = await container.handle(data.port, data.request);
         port.postMessage(reply, reply.body ? [reply.body] : []);
       }
@@ -118,6 +132,8 @@ class RunningContainer {
     }));
   }
 
+  notifyFileChange(path) { for (const server of this.#servers.values()) server.notifyFileChange(path); }
+
   killServer(port) { this.#servers.get(port)?.kill(); }
 
   /** [{ port, entry, state }] */
@@ -136,6 +152,8 @@ class RunningContainer {
       throw error;
     }
   }
+
+  isStarting(port) { return this.#servers.get(port)?.state === 'starting'; }
 
   async handle(port, request) {
     const server = this.#servers.get(port);
