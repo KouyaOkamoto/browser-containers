@@ -258,6 +258,7 @@ npm test
 | `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
 | `src/python/` | Pythonの取得と起動、コンテナのファイルや通信とのつなぎ、`pip` |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |
+| `experiments/java/` | Javaの試作。本体にはまだ組み込んでいない |
 | `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase、js-yaml） |
 | `src/editor/` | ブラウザの中のエディター（VS Codeとのつなぎ込み） |
 | `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |

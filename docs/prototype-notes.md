@@ -189,3 +189,31 @@
 - Dockerと違い、`if __name__ == "__main__":` の中は実行しない。`uvicorn.run(...)` が書いてあっても、そのまま動く。
 - サーバーが返す移動先（`Location`）が自分の名前や `/` で始まるときは、ブラウザから届くURLに直す。JavaScriptのサーバーにも効く。
 - FastAPI、Flask、Django、starlette、requests、httpx、numpyが実物で動くことは、手動で確認した。自動テストでは、配布元の代役を使う。
+
+## Javaの試作（`experiments/java/`）
+
+本体にはまだ組み込んでいない。`npm start` して http://localhost:8000/experiments/java/ で動かせる。CheerpJ 5.1（Java 21）を使った。
+
+確かめたこと:
+
+- `javac` がブラウザの中で動く。書き間違いの説明は日本語で出せる。`record`、ラムダ式、スレッドも動く。
+- Java標準の `com.sun.net.httpserver.HttpServer` を書き換えずに使える。Javaには、この中身を差し替える正式な口（`HttpServerProvider`）があり、そこでJavaScriptからのリクエストを受け取る。
+- `new URL("http://...").openStream()` は、`fetch` に渡せる。
+- Worker の中で動く。複数のjarも使える（Gsonで確認）。
+- JVMを起動したまま、クラスだけ入れ替えられる。コンパイルは1回目が3〜4秒、2回目からは約1秒以下。Pythonのように、保存のたびに起動し直さなくてよい。
+
+時間（ヘッドレスのChromium。CheerpJの通信は手元に保存したものを返した）: JVMの起動 約1.5〜2秒、1回目のコンパイル 約3〜4秒、1回の通信 数ミリ秒〜数十ミリ秒。初回に取得する量は約20MB。
+
+分かっている制限:
+
+- 書き込めるのは `/files` の下だけ。コンテナの `/data` などをそのままの場所では見せられない。`/files` はブラウザの保存領域に置かれ、コンテナごとに分かれない見込み。組み込むときは、場所を分けて中身を写し、終わったら消す必要がある。
+- `java.net.http.HttpClient` は応答が返ってこない。差し替える方法は未確認。
+- 例外の表示に行番号が出ない（`Unknown Source`）。
+- Maven CentralはCORSの許可を返さなかったので、ブラウザから直接はjarを取得できない見込み。手元のjarを置くか、別の配布元が要る。
+- Spring Bootのような大きな枠組みと、データベースは試していない。
+
+ライセンス（2027年1月に、検索結果に出た公式ページの要約で確認。原文は未確認）:
+
+- 無料で使えるのは、個人、1人だけの会社、非商用のオープンソース。「Built with CheerpJ」の表示が要る。それ以外の会社などでの利用は有料。
+- 本体を自分のリポジトリやCDNに置くことは、無料の範囲に含まれない。そのため、Pyodideのように自前で保存せず、毎回CheerpJの配布元から読み込む（ブラウザ自身のキャッシュは効く）。
+- https://cheerpj.com/licensing/ と https://cheerpj.com/docs/licensing
