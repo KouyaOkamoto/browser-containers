@@ -1,7 +1,7 @@
 import { loadModule } from '../build/load-module.js';
 import { ContainerError } from '../core/errors.js';
 import { callFs } from '../core/fs-protocol.js';
-import { isPython } from '../python/runtime.js';
+import { languageOf } from '../core/language.js';
 import { appUrl } from './service-worker-client.js';
 
 /** ポート1つを受け持つWorker。暴走しても kill() で止められる。 */
@@ -18,6 +18,7 @@ export class ServerProcess {
   #pending = new Map();
   #ready;
   #settleReady;
+  #canReload = false;
 
   constructor({ container, port, entry, fs, log, onListening }) {
     this.entry = entry;
@@ -26,13 +27,13 @@ export class ServerProcess {
     this.#fs = fs;
     this.#log = log;
     this.#onListening = onListening;
-    // 起動の成否を問わず「決着」で解決する。成否は state で見る
-    this.#ready = new Promise((resolve) => { this.#settleReady = resolve; });
+    this.#awaitReady();
+    const isJava = languageOf(entry).name === 'java';
     // Service Workerが送信元のコンテナを見分けられるよう、URLに名前を付ける
-    const workerUrl = new URL('./server-worker.js', import.meta.url);
+    const workerUrl = new URL(isJava ? '../java/server-worker.js' : './server-worker.js', import.meta.url);
     workerUrl.search = new URLSearchParams({ container: container.name, port });
     this.#worker = new Worker(workerUrl, {
-      type: 'module', name: `${container.name}:${port}`,
+      type: isJava ? 'classic' : 'module', name: `${container.name}:${port}`,
     });
     this.#worker.onmessage = ({ data }) => this.#onMessage(data);
     this.#worker.onerror = (event) => {
@@ -46,6 +47,9 @@ export class ServerProcess {
     });
   }
 
+  /** 起動の成否を問わず「決着」で解決する。成否は state で見る */
+  #awaitReady() { this.#ready = new Promise((resolve) => { this.#settleReady = resolve; }); }
+
   #setState(state) {
     this.state = state;
     this.#settleReady();
@@ -53,13 +57,16 @@ export class ServerProcess {
   }
 
   async #onMessage(message) {
+    if (this.state === 'killed') return;
     if (message.type === 'listening') {
+      this.#canReload = languageOf(this.entry).name === 'java';
       this.#setState('listening');
       this.#onListening?.();
     } else if (message.type === 'failed') {
       this.#log('server.error', { port: this.#port, message: message.message });
       this.#setState('failed');
-      this.#worker.terminate();
+      if (message.isReloadable) this.#canReload = true;
+      else this.#worker.terminate();
     } else if (message.type === 'log') {
       this.#log('server.log', { port: this.#port, message: message.message });
     } else if (message.type === 'response') {
@@ -74,9 +81,29 @@ export class ServerProcess {
     }
   }
 
-  /** コンテナのファイルが変わったことを伝える。ファイルをメモリに写して使う言語（Python）が必要とする。 */
+  /** コンテナのファイルが変わったことを伝える。ファイルをメモリに写して使う言語（Python、Java）が必要とする。 */
   notifyFileChange(path) {
-    if (isPython(this.entry) && ['starting', 'listening'].includes(this.state)) this.#worker.postMessage({ type: 'fs-change', path });
+    if (this.state !== 'killed' && languageOf(this.entry).name !== 'javascript') this.#worker.postMessage({ type: 'fs-change', path });
+  }
+
+  /**
+   * 実行環境を起動したまま、プログラムだけを最初から動かし直す。起動に時間のかかる言語（Java）で使う。
+   * @returns できなければ false。Workerごと作り直すこと
+   */
+  reload(onListening) {
+    if (!this.#canReload) return false;
+    this.#canReload = false;
+    this.state = 'starting';
+    this.#onListening = onListening;
+    this.#awaitReady();
+    this.#rejectPending('reloaded', 'サーバーが処理中に起動し直しました');
+    this.#worker.postMessage({ type: 'reload' });
+    return true;
+  }
+
+  #rejectPending(code, message) {
+    for (const { reject } of this.#pending.values()) reject(new ContainerError(code, message));
+    this.#pending.clear();
   }
 
   #assertListening() {
@@ -106,9 +133,6 @@ export class ServerProcess {
     if (this.state === 'killed') return;
     this.#worker.terminate();
     this.#setState('killed');
-    for (const { reject } of this.#pending.values()) {
-      reject(new ContainerError('killed', 'サーバーが処理中に停止しました'));
-    }
-    this.#pending.clear();
+    this.#rejectPending('killed', 'サーバーが処理中に停止しました');
   }
 }

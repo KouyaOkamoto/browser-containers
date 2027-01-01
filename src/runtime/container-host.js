@@ -2,10 +2,12 @@ import { loadModule } from '../build/load-module.js';
 import { ContainerError } from '../core/errors.js';
 import { emit } from '../core/events.js';
 import { callFs } from '../core/fs-protocol.js';
+import { languageOf } from '../core/language.js';
 import { acquire, acquireRun, aliveLock } from '../core/locks.js';
 import { MountedFS } from '../core/mounted-fs.js';
 import { announceListening } from '../core/reload.js';
-import { isPython, pullRuntime, readRuntime } from '../python/runtime.js';
+import { readRuntime as readJava } from '../java/runtime.js';
+import { pullRuntime, readRuntime as readPython } from '../python/runtime.js';
 import { ServerProcess } from './server-process.js';
 
 const errorInfo = (error) => ({ code: error.code ?? 'EIO', message: error.message });
@@ -59,7 +61,9 @@ export class ContainerHost {
           if (type !== 'fs.copy-up') container?.notifyFileChange(detail.path);
         },
       });
-      if (Object.values(info.servers).some(isPython)) await this.#preparePython(fs);
+      const languages = new Set(Object.values(info.servers).map((entry) => languageOf(entry).name));
+      if (languages.has('python')) await this.#preparePython(fs);
+      if (languages.has('java')) await this.#prepareJava(fs);
       container = new RunningContainer(info, fs, log, async () => {
         this.#running.delete(id);
         // 停止を待つ側がすぐ削除や再起動をできるよう、実行権を先に返す
@@ -81,9 +85,15 @@ export class ContainerHost {
   }
 
   async #preparePython(fs) {
-    const runtime = await readRuntime(fs);
+    const runtime = await readPython(fs);
     if (!runtime) throw new ContainerError('ENOPYTHON', 'Pythonのサーバーは、python のイメージから作ってください（Dockerfile なら FROM python）');
-    await pullRuntime(runtime.pyodide, { onPull: () => emit('runtime.pull', { name: `Python ${runtime.python}` }) });
+    await pullRuntime(runtime.pyodide, { onPull: () => emit('runtime.pull', { name: `Python ${runtime.python}`, size: '約6MB' }) });
+  }
+
+  async #prepareJava(fs) {
+    const runtime = await readJava(fs);
+    if (!runtime) throw new ContainerError('ENOJAVA', 'Javaのサーバーは、java のイメージから作ってください（Dockerfile なら FROM java）');
+    emit('runtime.start', { name: `Java ${runtime.java}` });
   }
 
   async #onRequest({ data, ports: [port] }) {
@@ -125,10 +135,12 @@ class RunningContainer {
   startServer(port, { restarted = false } = {}) {
     const entry = this.info.servers[port];
     if (!entry) throw new ContainerError('EINVAL', `ポート${port}のサーバーは定義されていません`);
+    const onListening = () => announceListening({ container: this.info.name, port, restarted });
+    if (restarted && this.#servers.get(port)?.reload(onListening)) return;
     this.#servers.get(port)?.kill();
     this.#servers.set(port, new ServerProcess({
       container: this.info, port, entry, fs: this.fs, log: this.#log,
-      onListening: () => announceListening({ container: this.info.name, port, restarted }),
+      onListening,
     }));
   }
 
@@ -164,7 +176,7 @@ class RunningContainer {
       return await server.handle(request);
     } catch (error) {
       // 保存が続いて起動し直した場合は、新しいサーバーに渡し直す。GETなら繰り返しても害はない
-      const isReplaced = error.code === 'killed' && this.#servers.get(port) !== server;
+      const isReplaced = error.code === 'reloaded' || (error.code === 'killed' && this.#servers.get(port) !== server);
       if (isReplaced && ['GET', 'HEAD'].includes(request.method)) return this.handle(port, request);
       throw error;
     }

@@ -23,7 +23,7 @@ const HELP = `使えるコマンド（先頭に docker を付けても動きま�
   build -t 名前 [--no-cache]     フォルダーの Dockerfile からイメージを作る
   history イメージ               イメージのレイヤーが、どの行でできたか
   tag イメージ 新しい名前 / rmi イメージ
-  pull イメージ                  言語の実行環境を先に取得する（python など。run のときでもよい）
+  pull イメージ                  言語の実行環境を先に取得する（python、java。run のときでもよい）
   save [-o ファイル名] イメージ  イメージを1つのファイルにする
   load                           save で作ったファイルを選んで、読み込む
   run [オプション] イメージ      コンテナを作って起動する
@@ -147,7 +147,7 @@ export class HostShell {
         if (args.length !== 1) throw usage('pull イメージ');
         const { name, isPulled } = await this.#engine.pull(args[0]);
         if (!name) return `${args[0]} は、そのまま使えます`;
-        return isPulled ? `${name} の実行環境を取得しました。次からは通信せずに動きます` : `${name} の実行環境は、すでにあります`;
+        return isPulled ? `${name} の実行環境を取得しました` : `${name} の実行環境は、すでにあります`;
       },
       save: () => this.#save(args),
       load: () => this.#load(args),
@@ -177,7 +177,7 @@ export class HostShell {
     };
     if (Object.hasOwn(commands, name)) return commands[name]();
     if (Object.hasOwn(UNSUPPORTED, name)) throw new ContainerError('ENOSYS', UNSUPPORTED[name]);
-    if (['ls', 'cat', 'cd', 'pwd', 'mkdir', 'echo', 'sh', 'npm', 'python', 'python3', 'pip'].includes(name)) {
+    if (['ls', 'cat', 'cd', 'pwd', 'mkdir', 'echo', 'sh', 'npm', 'python', 'python3', 'pip', 'java', 'javac'].includes(name)) {
       throw new ContainerError('ENOCMD', `${name} はコンテナの中で実行します。図のコンテナを押すと、中に入れます`);
     }
     throw new ContainerError('ENOCMD', `コマンドがありません: ${name}（help で一覧を見られます）`);

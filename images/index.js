@@ -21,6 +21,11 @@ export const definitions = [
     files: { '/usr/lib/python/runtime.json': file('./python/runtime.json') },
   },
   {
+    ref: 'java',
+    from: 'base',
+    files: { '/usr/lib/java/runtime.json': file('./java/runtime.json') },
+  },
+  {
     ref: 'api',
     from: 'base',
     files: {

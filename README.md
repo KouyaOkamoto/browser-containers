@@ -64,6 +64,7 @@ $ curl http://api3:3000/users
 | `container.json` | 書かれたとおりに動かす |
 | `server.js`、`server.ts`、`server.tsx` など | 3000番のサーバーとして動かす |
 | `main.py`、`app.py` | 8000番のPythonのサーバーとして動かす |
+| `Main.java` | 8080番のJavaのサーバーとして動かす |
 | `index.html` | 静的サイトとして8080番で配信する |
 
 ```json
@@ -122,11 +123,11 @@ $ history hello          # どの行で、どのレイヤーができたか
 
 | 命令 | 使い方 |
 |---|---|
-| `FROM` | `base`（JavaScriptのサーバー）、`python`、`static`（静的サイト）、自分で作ったイメージ。Docker Hubのイメージは使えない |
+| `FROM` | `base`（JavaScriptのサーバー）、`python`、`java`、`static`（静的サイト）、自分で作ったイメージ。Docker Hubのイメージは使えない |
 | `COPY` | `*` と `?` も使える。`.` で始まるもの、`node_modules`、`Dockerfile` は取り込まない |
-| `RUN` | `npm install`、`pip install` と、コンテナのターミナルにあるコマンド。`&&` でつなげる。`apt-get` などは使えない |
-| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]`、`["uvicorn", "main:app", "--port", "80"]` のように書く |
-| `EXPOSE` | サーバーのポート。省くと、もとのイメージと同じか、3000番（Pythonは8000番） |
+| `RUN` | `npm install`、`pip install`、`javac` と、コンテナのターミナルにあるコマンド。`&&` でつなげる。`apt-get` などは使えない |
+| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]`、`["uvicorn", "main:app", "--port", "80"]`、`["java", "Main"]` のように書く |
+| `EXPOSE` | サーバーのポート。省くと、もとのイメージと同じか、3000番（Pythonは8000番、Javaは8080番） |
 | `WORKDIR` `ENV` | Dockerと同じ |
 
 - `LABEL` `USER` などは読み飛ばします。`ENTRYPOINT`、`ADD`、`ARG`、マルチステージビルドなどはエラーになります。
@@ -201,6 +202,25 @@ def index():
 - C言語などの部品を含むパッケージは、Pyodide用のものがあるとき（`numpy`、`pandas`、`pydantic` など）だけ使えます。`psycopg2` は使えません。
 - ファイルの変更は、1回の通信が終わるたびに保存されます。同じボリュームを使うほかのコンテナの変更は、起動し直すまで見えません。
 
+### Javaを使う
+
+`Main.java` のあるフォルダーを `open` すると、コンパイルして動かします。Java標準の `HttpServer` で8080番を待ち受けてください。試すには、付属の [examples/java-api](examples/java-api) を選んでください。
+
+- フォルダーの中の `.java` をすべてコンパイルします。ライブラリは、jarを `lib/` に置くと使えます。
+- 保存すると、JVMを起動したまま、プログラムだけを最初から動かし直します。
+- サーバーではないプログラムは、コンテナのターミナルで `java ファイル名.java` と打って動かします。`javac` も使えます。
+- ほかのコンテナは、`HttpClient` や `new URL("http://api:3000/")` で呼べます。
+
+[CheerpJ](https://cheerpj.com/)（Java 21）で動かしています。
+
+- **CheerpJはオープンソースではありません。** 無料で使えるのは、個人、1人だけの会社、非商用のオープンソースで、「Built with CheerpJ」の表示が条件です。それ以外は[ライセンスのページ](https://cheerpj.com/licensing/)を確かめてください。Javaのコンテナを使わなければ、読み込みません。
+- 同梱や保存ができないので、使うたびに配布元（cjrtnc.leaningtech.com）へ接続します。初回は約20MBを取得します。`pull java` で、先にブラウザのキャッシュに入れておけます。
+- Javaから見えるのは、作業フォルダーの中だけです。ファイルは `data/memo.txt` のように `/` から始めずに書き、ボリュームは `/app/data` のように作業フォルダーの中に置いてください。
+- `uploads` と `downloads` という名前のフォルダーは、作業フォルダーの直下では使えません。
+- 実行中の例外には、行番号が出ません（コンパイルのエラーには出ます）。
+- 別のスレッドで動き続ける処理は、保存しても止まりません。`restart` で止まります。
+- Spring BootやMaven、Gradle、`java -jar` には対応していません。
+
 ## ブラウザの中で編集する
 
 最初に1度だけ、このフォルダーで `npm install` を実行します（エディターの本体は約60MBです）。使わなければ要りません。
@@ -257,8 +277,8 @@ npm test
 | `src/folder/` | 手元のフォルダーの読み込みと監視 |
 | `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
 | `src/python/` | Pythonの取得と起動、コンテナのファイルや通信とのつなぎ、`pip` |
+| `src/java/` | Javaの起動と、コンテナのファイルや通信とのつなぎ。Javaの側は `bridge/` にあり、変えたら `build.sh` で `bridge.jar` を作り直す |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |
-| `experiments/java/` | Javaの試作。本体にはまだ組み込んでいない |
 | `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase、js-yaml） |
 | `src/editor/` | ブラウザの中のエディター（VS Codeとのつなぎ込み） |
 | `src/ui/` | 既定の画面（図とターミナル）、管理画面、コンテナのタブ |

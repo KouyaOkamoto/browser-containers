@@ -7,8 +7,6 @@ export const RUNTIME_FILE = `${PYTHON_HOME}/runtime.json`;
 export const PACKAGES_FILE = `${PYTHON_HOME}/packages.json`;
 export const WHEELS = `${PYTHON_HOME}/wheels`;
 
-export const isPython = (path) => path.endsWith('.py');
-
 const CACHE = 'bc:runtime:pyodide';
 const CORE = ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json'];
 

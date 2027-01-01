@@ -1,7 +1,7 @@
 import { parseEnv, parseMounts } from '../core/container-options.js';
 import { ContainerError } from '../core/errors.js';
+import { languageOf } from '../core/language.js';
 import { normalizePath } from '../core/overlay-fs.js';
-import { isPython } from '../python/runtime.js';
 
 export const CONFIG = 'container.json';
 export const APP_DIR = '/app';
@@ -12,6 +12,7 @@ export const APP_DIR = '/app';
  *     env（{ "NAME": "値" }）と volumes（["名前:/パス"]）も書ける
  *   server.js（.ts、.tsx など）があれば、3000番のサーバーとして動かす
  *   main.py か app.py があれば、8000番のPythonのサーバーとして動かす
+ *   Main.java があれば、8080番のJavaのサーバーとして動かす
  *   index.html があれば、静的サイトとして8080番で配信する
  * @param files Map(相対パス → File)
  * @returns {{ from: string, servers: object, env?: object, volumes?: string[] }}
@@ -22,9 +23,10 @@ export async function readProject(files) {
   if (server) return { from: 'base', servers: { 3000: `${APP_DIR}/${server}` } };
   const python = ['main.py', 'app.py'].find((path) => files.has(path));
   if (python) return { from: 'python', servers: { 8000: `${APP_DIR}/${python}` } };
+  if (files.has('Main.java')) return { from: 'java', servers: { 8080: `${APP_DIR}/Main.java` } };
   if (files.has('index.html')) return { from: 'static', servers: {} };
   throw new ContainerError('ENOENTRY',
-    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、main.py、index.html、${CONFIG} のどれかを置いてください${files.has('Dockerfile') ? '。Dockerfile から作るには、build -t 名前 を使います' : ''}`);
+    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、main.py、Main.java、index.html、${CONFIG} のどれかを置いてください${files.has('Dockerfile') ? '。Dockerfile から作るには、build -t 名前 を使います' : ''}`);
 }
 
 async function readConfig(files) {
@@ -36,7 +38,8 @@ async function readConfig(files) {
     throw invalid(error.message);
   }
   const { from: base, servers, env = {}, volumes = [] } = config ?? {};
-  const from = base ?? (Object.values(servers ?? {}).some((entry) => isPython(String(entry))) ? 'python' : 'base');
+  const images = Object.values(servers ?? {}).map((entry) => languageOf(String(entry)).image);
+  const from = base ?? images.find((image) => image !== 'base') ?? 'base';
   if (typeof from !== 'string') throw invalid('from はイメージ名の文字列にしてください');
   if (!env || typeof env !== 'object' || Array.isArray(env)) throw invalid('env は { "NAME": "値" } の形で書いてください');
   if (!Array.isArray(volumes)) throw invalid('volumes は ["名前:/パス"] の形で書いてください');

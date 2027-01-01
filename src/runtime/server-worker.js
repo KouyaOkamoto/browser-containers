@@ -1,5 +1,6 @@
 // サーバー用Workerの入口。コンテナ内のモジュールを読み込み、fetch(request, ctx) を呼ぶ。
 import { FS_METHODS } from '../core/fs-protocol.js';
+import { languageOf } from '../core/language.js';
 import { WorkerFs } from './worker-fs.js';
 import { connectNetwork, serverUrl } from './worker-network.js';
 
@@ -18,12 +19,13 @@ const format = (args) => args.map((a) => {
 }).join(' ');
 const log = (...args) => postMessage({ type: 'log', message: format(args) });
 
+let isConsoleOurs = true;
 // サーバーのコードが普通に console.log しても、logs で見られるようにする
 for (const level of ['log', 'info', 'warn', 'error']) {
   const original = console[level].bind(console);
   console[level] = (...args) => {
     original(...args);
-    log(...args);
+    if (isConsoleOurs) log(...args);
   };
 }
 
@@ -66,6 +68,25 @@ async function startPython({ entry, container, port, env, workdir }) {
   return startPythonServer({ entry, container, port, env, workdir, log, remote: (method, ...args) => remote.call(method, ...args) });
 }
 
+async function startJava({ entry, container, port, env, workdir }) {
+  isConsoleOurs = false; // 利用者の出力は別に届く。consoleに出るのは、CheerpJ自身の記録
+  const { startJavaServer } = await import('../java/server.js');
+  return startJavaServer({ entry, container, port, env, workdir, log, remote: (method, ...args) => remote.call(method, ...args) });
+}
+
+const STARTERS = { javascript: startJavaScript, python: startPython, java: startJava };
+
+/** プログラムを最初から動かす。実行環境を起動したまま動かし直せる言語（Java）だけが使う。 */
+async function startProgram() {
+  try {
+    await handler.start();
+    postMessage({ type: 'listening' });
+  } catch (error) {
+    // 直して保存すれば動かし直せるので、Workerは残してもらう
+    postMessage({ type: 'failed', message: error.message, isReloadable: true });
+  }
+}
+
 /** サーバーが自分の名前や / から始まるパスで書いた移動先を、ブラウザから届くURLに直す。 */
 function fixLocation(response) {
   const location = response.headers.get('location');
@@ -81,11 +102,13 @@ async function init(message) {
   try {
     ctx = createContext(message);
     connectNetwork(message.container);
-    handler = message.entry.endsWith('.py') ? await startPython(message) : await startJavaScript(message);
-    postMessage({ type: 'listening' });
+    handler = await STARTERS[languageOf(message.entry).name](message);
   } catch (error) {
     postMessage({ type: 'failed', message: explain(String(error?.message ?? error)) });
+    return;
   }
+  if (handler.start) await startProgram();
+  else postMessage({ type: 'listening' });
 }
 
 async function respond({ id, url, init: requestInit }) {
@@ -107,6 +130,7 @@ async function respond({ id, url, init: requestInit }) {
 
 self.onmessage = ({ data }) => {
   if (data.type === 'init') init(data);
+  else if (data.type === 'reload') startProgram();
   else if (data.type === 'request') respond(data);
   else if (data.type === 'fs-result') remote.settle(data);
   else if (data.type === 'fs-change') handler?.onFileChange?.(data.path);

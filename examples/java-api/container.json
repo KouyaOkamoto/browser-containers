@@ -1,0 +1,4 @@
+{
+  "servers": { "8080": "Main.java" },
+  "volumes": ["java-notes:/app/data"]
+}
