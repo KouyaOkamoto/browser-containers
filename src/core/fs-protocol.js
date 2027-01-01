@@ -8,14 +8,15 @@ export const FS_METHODS = Object.freeze([
 /**
  * ディレクトリの中身を、まとめて読む。実行環境のメモリに写すときに使う。
  * @param ignored 読まないディレクトリ
+ * @param isListOnly 中身を読まず、一覧だけを返す
  * @returns {Promise<{ path, type: 'file' | 'dir', body?: Uint8Array }[]>} 親が先に来る順
  */
-async function readTree(fs, root, { ignored = [] } = {}) {
+async function readTree(fs, root, { ignored = [], isListOnly = false } = {}) {
   const prefix = root === '/' ? '/' : `${root}/`;
   const entries = (await fs.inspect()).filter(({ path, type }) => type !== 'whiteout' && path.startsWith(prefix)
     && !ignored.some((directory) => path === directory || path.startsWith(`${directory}/`)));
   return Promise.all(entries.map(async ({ path, type }) => (
-    type === 'file' ? { path, type, body: await fs.readFile(path) } : { path, type })));
+    type === 'file' && !isListOnly ? { path, type, body: await fs.readFile(path) } : { path, type })));
 }
 
 /** @param fs OverlayFS か MountedFS */

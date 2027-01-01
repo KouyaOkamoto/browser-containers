@@ -6,7 +6,8 @@ import { buildImage, commitContainer, saveImage } from './core/image.js';
 import { acquireRun, listAlive, waitForExit, withLock } from './core/locks.js';
 import { volumeId } from './core/mounted-fs.js';
 import { OverlayFS, mergeLayers } from './core/overlay-fs.js';
-import { pullRuntime, readRuntime } from './python/runtime.js';
+import { readRuntime as readJava } from './java/runtime.js';
+import { pullRuntime, readRuntime as readPython } from './python/runtime.js';
 
 const NAME = /^[a-z0-9][a-z0-9_.-]*$/;
 const REPLY_TIMEOUT = 5000;
@@ -38,7 +39,7 @@ export class Engine {
     const image = await this.#store.getImage(ref);
     if (image) return image;
     throw new ContainerError('ENOIMAGE',
-      `イメージがありません: ${ref}（Docker Hubのイメージは使えません。JavaScriptのサーバーなら base、Pythonなら python、静的サイトなら static が使えます）`);
+      `イメージがありません: ${ref}（Docker Hubのイメージは使えません。JavaScriptのサーバーなら base、Pythonなら python、Javaなら java、静的サイトなら static が使えます）`);
   }
 
   /** イメージの中身を読む。 */
@@ -52,7 +53,14 @@ export class Engine {
    * @returns {{ name?: string, isPulled: boolean }} 実行環境が要らなければ name はない
    */
   async pull(name) {
-    const runtime = await readRuntime(await this.openImage(name));
+    const fs = await this.openImage(name);
+    const java = await readJava(fs);
+    if (java) {
+      const { warmUp } = await import('./java/cli.js');
+      await warmUp(java);
+      return { name: `Java ${java.java}`, isPulled: true };
+    }
+    const runtime = await readPython(fs);
     if (!runtime) return { isPulled: false };
     return { name: `Python ${runtime.python}`, isPulled: await pullRuntime(runtime.pyodide) };
   }

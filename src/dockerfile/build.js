@@ -1,6 +1,7 @@
 import { parseEnv } from '../core/container-options.js';
 import { ContainerError } from '../core/errors.js';
 import { invokeFs } from '../core/fs-protocol.js';
+import { languageOf } from '../core/language.js';
 import { layerSize, saveLayer, sha256 } from '../core/image.js';
 import { OverlayFS, normalizePath, parentOf } from '../core/overlay-fs.js';
 import { MemoryStore } from '../core/store-memory.js';
@@ -8,7 +9,6 @@ import { readBytes } from '../folder/scan.js';
 import { npm } from '../npm/cli.js';
 import { INDEX } from '../npm/packages.js';
 import { ContainerShell } from '../shell/container-shell.js';
-import { isPython } from '../python/runtime.js';
 import { parseMixedOptions, tokenize } from '../shell/parse.js';
 import { parseDockerfile, parseJsonForm } from './parse.js';
 
@@ -69,6 +69,7 @@ export function matchSources(files, pattern) {
 /**
  * CMD の単語から、サーバーのファイルとポートを読み取る。
  *   node server.js ／ python main.py ／ uvicorn main:app --port 80 ／ fastapi run main.py --port 80
+ *   java Main.java ／ java -cp . com.example.Main（RUN javac で作った .class を使う）
  */
 export function parseCommand([program, ...words]) {
   const unsupported = () => new ContainerError('ENOSYS',
@@ -86,8 +87,13 @@ export function parseCommand([program, ...words]) {
     if (!['app', 'application'].includes(name)) throw new ContainerError('ENOSYS', `アプリの変数の名前は app にしてください: ${rest[0]}`);
     return { file: `${module.replaceAll('.', '/')}.py`, port };
   }
+  if (program === 'java') {
+    if (['-cp', '-classpath'].includes(words[0])) words.splice(0, 2);
+    if (words.length !== 1 || !/^[\w./]+$/.test(words[0])) throw unsupported();
+    return { file: words[0].endsWith('.java') ? words[0] : `${words[0].replaceAll('.', '/')}.class` };
+  }
   const files = ['node', 'python', 'python3'].includes(program) ? words : [program, ...words];
-  if (files.length !== 1 || !/\.([cm]?js|tsx?|jsx|py)$/.test(files[0])) throw unsupported();
+  if (files.length !== 1 || !/\.([cm]?js|tsx?|jsx|py|java)$/.test(files[0])) throw unsupported();
   return { file: files[0] };
 }
 
@@ -264,9 +270,9 @@ class Build {
     }
     const entry = this.#command?.entry ?? entries[0];
     const fs = await OverlayFS.open({ store: this.#store, containerId: 'check', layerIds: this.layers });
-    if (!await fs.exists(entry)) throw new ContainerError('ENOENT', `CMD のファイルがイメージの中にありません: ${entry}`);
+    if (!await fs.exists(entry)) throw new ContainerError('ENOENT', `CMD のファイルがイメージの中にありません: ${entry}${entry.endsWith('.class') ? '（先に RUN javac Main.java のようにコンパイルしてください）' : ''}`);
     const inherited = Object.keys(this.servers);
-    const fallback = isPython(entry) ? '8000' : '3000';
+    const fallback = languageOf(entry).port;
     const ports = this.#command?.port ? [this.#command.port] : this.#ports.length ? this.#ports : inherited.length ? inherited : [fallback];
     this.servers = Object.fromEntries(ports.map((port) => [port, entry]));
   }

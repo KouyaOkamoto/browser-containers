@@ -15,6 +15,8 @@ const HELP = `使えるコマンド
   npm install [パッケージ]   npm uninstall パッケージ   npm ls
   python ファイル名   python -c "コード"   pip install [-r ファイル] [パッケージ]
                    python のイメージから作ったコンテナで使える
+  java ファイル.java   java クラス名   javac ファイル.java …
+                   java のイメージから作ったコンテナで使える（Built with CheerpJ）
   A && B           Aが成功したらBを実行する
   clear            表示を消す
   exit             このタブを閉じる`;
@@ -150,6 +152,11 @@ export class ContainerShell {
       case 'pip3': {
         const commands = await import('../python/pip.js');
         return commands[command.replace('3', '')](args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
+      }
+      case 'java':
+      case 'javac': {
+        const { java } = await import('../java/cli.js');
+        return java(command, args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
       }
       default:
         throw new ContainerError('ENOCMD', HOST_COMMANDS.includes(command)

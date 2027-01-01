@@ -149,9 +149,14 @@ const ready = (async () => {
     },
     logs: (name) => logs.get(name)?.join('\n'),
   });
+  const credited = new Set(); // 実行環境の名前の表示は、開いてから1度だけにする
   onEvent((event) => {
     map.push(event);
-    if (event.type === 'runtime.pull') notify(`${event.name} の実行環境を取得しています（約6MB。初回だけです）`);
+    if (event.type === 'runtime.pull') notify(`${event.name} の実行環境を取得しています（${event.size}。初回だけです）`);
+    if (event.type === 'runtime.start' && !credited.has(event.name)) {
+      credited.add(event.name);
+      notify(`${event.name} を起動しています（初回は約20MBを取得します）。Built with CheerpJ`);
+    }
     if (event.type.startsWith('server.')) record(event);
     if (event.type.startsWith('container.')) refresh();
   });

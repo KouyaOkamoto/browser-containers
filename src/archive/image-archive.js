@@ -1,7 +1,9 @@
 import { normalizeRef, parseEnv } from '../core/container-options.js';
 import { ContainerError } from '../core/errors.js';
 import { createLayer, imageId, layerSize, saveImage, sha256 } from '../core/image.js';
+import { languageOf } from '../core/language.js';
 import { normalizePath } from '../core/overlay-fs.js';
+import { targetOf } from '../java/runtime.js';
 import { readTar, writeTar } from './tar.js';
 
 /** どのポートでどのファイルを動かすか。Dockerの設定には置き場所がないので、ラベルに書く。 */
@@ -77,7 +79,7 @@ export async function packImages(store, images) {
       config: {
         Env: Object.entries(env ?? {}).map(([name, value]) => `${name}=${value}`),
         WorkingDir: workdir ?? '',
-        ...(entry && { Cmd: ['node', entry] }),
+        ...(entry && { Cmd: commandOf(entry, workdir) }),
         ExposedPorts: Object.fromEntries(Object.keys(servers).map((port) => [`${port}/tcp`, {}])),
         Labels: { [SERVERS]: JSON.stringify(servers) },
       },
@@ -95,6 +97,12 @@ export async function packImages(store, images) {
     });
   }
   return writeTar([...files, { name: 'manifest.json', body: toJson(manifest) }]);
+}
+
+/** 本物のDockerで見たときに分かるように書いておく。このシステムは、ラベルの方を使う。 */
+function commandOf(entry, workdir = '/') {
+  if (!entry.endsWith('.class')) return [{ javascript: 'node', python: 'python', java: 'java' }[languageOf(entry).name], entry];
+  return ['java', '-cp', workdir, targetOf(entry, workdir)];
 }
 
 async function gunzip(bytes) {
