@@ -101,6 +101,7 @@ export async function packImages(store, images) {
 
 /** 本物のDockerで見たときに分かるように書いておく。このシステムは、ラベルの方を使う。 */
 function commandOf(entry, workdir = '/') {
+  if (entry.endsWith('.wasm')) return [entry];
   if (!entry.endsWith('.class')) return [{ javascript: 'node', python: 'python', java: 'java' }[languageOf(entry).name], entry];
   return ['java', '-cp', workdir, targetOf(entry, workdir)];
 }

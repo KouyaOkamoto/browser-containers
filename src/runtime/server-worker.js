@@ -74,7 +74,12 @@ async function startJava({ entry, container, port, env, workdir }) {
   return startJavaServer({ entry, container, port, env, workdir, log, remote: (method, ...args) => remote.call(method, ...args) });
 }
 
-const STARTERS = { javascript: startJavaScript, python: startPython, java: startJava };
+async function startWasm({ entry, container, port, env, workdir }) {
+  const { startWasiServer } = await import('../wasi/server.js');
+  return startWasiServer({ entry, container, port, env, workdir, log, remote: (method, ...args) => remote.call(method, ...args) });
+}
+
+const STARTERS = { javascript: startJavaScript, python: startPython, java: startJava, wasm: startWasm };
 
 /** プログラムを最初から動かす。実行環境を起動したまま動かし直せる言語（Java）だけが使う。 */
 async function startProgram() {

@@ -13,6 +13,7 @@ export const APP_DIR = '/app';
  *   server.js（.ts、.tsx など）があれば、3000番のサーバーとして動かす
  *   main.py か app.py があれば、8000番のPythonのサーバーとして動かす
  *   Main.java があれば、8080番のJavaのサーバーとして動かす
+ *   main.wasm があれば、8080番のCGIのサーバーとして動かす
  *   index.html があれば、静的サイトとして8080番で配信する
  * @param files Map(相対パス → File)
  * @returns {{ from: string, servers: object, env?: object, volumes?: string[] }}
@@ -24,9 +25,10 @@ export async function readProject(files) {
   const python = ['main.py', 'app.py'].find((path) => files.has(path));
   if (python) return { from: 'python', servers: { 8000: `${APP_DIR}/${python}` } };
   if (files.has('Main.java')) return { from: 'java', servers: { 8080: `${APP_DIR}/Main.java` } };
+  if (files.has('main.wasm')) return { from: 'base', servers: { 8080: `${APP_DIR}/main.wasm` } };
   if (files.has('index.html')) return { from: 'static', servers: {} };
   throw new ContainerError('ENOENTRY',
-    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、main.py、Main.java、index.html、${CONFIG} のどれかを置いてください${files.has('Dockerfile') ? '。Dockerfile から作るには、build -t 名前 を使います' : ''}`);
+    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、main.py、Main.java、main.wasm、index.html、${CONFIG} のどれかを置いてください${files.has('Dockerfile') ? '。Dockerfile から作るには、build -t 名前 を使います' : ''}`);
 }
 
 async function readConfig(files) {

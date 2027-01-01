@@ -81,7 +81,7 @@ export class ServerProcess {
     }
   }
 
-  /** コンテナのファイルが変わったことを伝える。ファイルをメモリに写して使う言語（Python、Java）が必要とする。 */
+  /** コンテナのファイルが変わったことを伝える。ファイルをメモリに写して使う言語（JavaScript以外）が必要とする。 */
   notifyFileChange(path) {
     if (this.state !== 'killed' && languageOf(this.entry).name !== 'javascript') this.#worker.postMessage({ type: 'fs-change', path });
   }
