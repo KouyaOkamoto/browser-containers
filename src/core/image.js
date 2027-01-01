@@ -8,10 +8,10 @@ export async function sha256(data) {
 }
 
 /**
- * [{ entry: { path, type, opaque?, mtime }, body? }] をレイヤーとして保存し、IDを返す。
+ * [{ entry: { path, type, opaque?, mtime }, body? }] からレイヤーを作る。まだ保存しない。
  * IDは内容から決まる（更新日時は含めない）ので、同じ内容なら同じレイヤーになる。
  */
-export async function saveLayer(store, items) {
+export async function createLayer(items) {
   const blobs = new Map();
   const entries = [];
   for (const { entry, body } of items) {
@@ -28,14 +28,24 @@ export async function saveLayer(store, items) {
   const id = await sha256(JSON.stringify(
     entries.map((e) => [e.path, e.type, e.hash ?? null, e.opaque ?? false]),
   ));
-  await store.putLayer({ id, entries }, blobs);
-  return id;
+  return { layer: { id, entries }, blobs };
+}
+
+/** @returns 保存したレイヤーのID */
+export async function saveLayer(store, items) {
+  const { layer, blobs } = await createLayer(items);
+  await store.putLayer(layer, blobs);
+  return layer.id;
 }
 
 /** レイヤーに入るファイルの合計バイト数。 */
 export const layerSize = (items) => items.reduce((sum, { entry, body }) => sum + (entry.type === 'file' ? body.length : 0), 0);
 
 const isEmpty = (object) => !object || !Object.keys(object).length;
+
+/** 中身と設定が同じなら、同じIDになる。 */
+export const imageId = ({ layers, servers, env, workdir }) => sha256(JSON.stringify(
+  [layers, servers, ...(isEmpty(env) && !workdir ? [] : [env ?? {}, workdir ?? '/'])]));
 
 /**
  * イメージを保存する。
@@ -44,9 +54,8 @@ const isEmpty = (object) => !object || !Object.keys(object).length;
  *   builtin       付属のイメージか。上書きや削除から守る
  */
 export async function saveImage(store, ref, { layers, servers, env, workdir, history, builtin }) {
-  const config = [layers, servers, ...(isEmpty(env) && !workdir ? [] : [env ?? {}, workdir ?? '/'])];
   const image = {
-    ref, id: await sha256(JSON.stringify(config)), layers, servers, env, workdir, history, builtin,
+    ref, id: await imageId({ layers, servers, env, workdir }), layers, servers, env, workdir, history, builtin,
   };
   await store.putImage(image);
   return image;

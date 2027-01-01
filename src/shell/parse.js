@@ -57,3 +57,16 @@ export function parseOptions(args, { flags = [], values = [], lists = [] } = {})
   }
   return { options, rest: args.slice(i) };
 }
+
+/** 普通の単語の後ろに書いたオプションも取り出す（build -t 名前 . --no-cache など）。 */
+export function parseMixedOptions(args, spec) {
+  const options = {};
+  const words = [];
+  for (let rest = args; rest.length;) {
+    const parsed = parseOptions(rest, spec);
+    Object.assign(options, parsed.options);
+    words.push(...parsed.rest.slice(0, 1));
+    rest = parsed.rest.slice(1);
+  }
+  return { options, rest: words };
+}

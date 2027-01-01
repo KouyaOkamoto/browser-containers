@@ -3,12 +3,12 @@ import { ContainerError } from '../core/errors.js';
 import { pickName } from '../core/names.js';
 import { ContainerShell } from './container-shell.js';
 import { curl } from './curl.js';
-import { parseOptions, tokenize, usage } from './parse.js';
+import { parseMixedOptions, parseOptions, tokenize, usage } from './parse.js';
 
 /** 本物のDockerにはあるが、ここにはないもの。理由を伝える。 */
 const UNSUPPORTED = {
-  pull: 'イメージの配布元（レジストリ）はありません。使えるイメージは images で見られます',
-  push: 'イメージの配布元（レジストリ）はありません',
+  pull: 'イメージの配布元（レジストリ）はありません。使えるイメージは images で見られます。人から受け取ったファイルは load で読み込めます',
+  push: 'イメージの配布元（レジストリ）はありません。save でファイルにすると、人に渡せます',
   'compose build': 'build は要りません。compose up が、変わった所だけを作り直します',
   network: 'ネットワークを作らなくても、すべてのコンテナが名前で通信できます',
 };
@@ -24,6 +24,8 @@ const HELP = `使えるコマンド（先頭に docker を付けても動きま�
   build -t 名前 [--no-cache]     フォルダーの Dockerfile からイメージを作る
   history イメージ               イメージのレイヤーが、どの行でできたか
   tag イメージ 新しい名前 / rmi イメージ
+  save [-o ファイル名] イメージ  イメージを1つのファイルにする
+  load                           save で作ったファイルを選んで、読み込む
   run [オプション] イメージ      コンテナを作って起動する
       --name 名前                名前を付ける
       -e 名前=値                 環境変数を渡す（いくつでも）
@@ -61,6 +63,7 @@ export class HostShell {
   #openFolder;
   #compose;
   #builds;
+  #files;
   #logs;
   #openEditor;
   #fetch;
@@ -71,16 +74,18 @@ export class HostShell {
    * @param openFolder フォルダーを開く関数。コンテナを渡すと、その監視を再開する
    * @param compose 複数のコンテナをまとめて動かす Compose
    * @param builds フォルダーからイメージを作る Builds
+   * @param files 手元のファイルの読み書き { download(name, bytes), pick() }
    * @param logs コンテナ名から、サーバーの記録を文字列で返す関数
    * @param openEditor エディターを別タブで開く関数 (container, { folder, file })
    */
-  constructor({ engine, start, attach, openFolder, compose, builds, logs, openEditor, fetch = (...args) => globalThis.fetch(...args) }) {
+  constructor({ engine, start, attach, openFolder, compose, builds, files, logs, openEditor, fetch = (...args) => globalThis.fetch(...args) }) {
     this.#engine = engine;
     this.#start = start;
     this.#attach = attach;
     this.#openFolder = openFolder;
     this.#compose = compose;
     this.#builds = builds;
+    this.#files = files;
     this.#logs = logs;
     this.#openEditor = openEditor;
     this.#fetch = fetch;
@@ -104,6 +109,8 @@ export class HostShell {
     if (!tokens.length) return '';
     const op = tokens.find((token) => typeof token !== 'string')?.op;
     if (op) {
+      if (tokens[0] === 'save') throw new ContainerError('ESYNTAX', `${op} は使えません。save -o ファイル名 イメージ と打ってください`);
+      if (tokens[0] === 'load') throw new ContainerError('ESYNTAX', `${op} は使えません。load とだけ打つと、ファイルを選べます`);
       throw new ContainerError('ESYNTAX', tokens[0] === 'exec' && op.startsWith('>')
         ? `${op} は docker の外側で解釈されるので、コンテナの中には書けません。sh -c "echo 文字 ${op} パス" のように囲んでください`
         : `${op} には対応していません。URLなどの一部なら '...' で囲んでください`);
@@ -136,6 +143,8 @@ export class HostShell {
         }
         return lines.join('\n');
       },
+      save: () => this.#save(args),
+      load: () => this.#load(args),
       run: () => this.#run(args),
       start: () => this.#each(args, 'start コンテナ', (c) => (c.running ? undefined : this.#start(c.id))),
       stop: () => this.#each(args, 'stop コンテナ', (c) => this.#engine.stop(c.id)),
@@ -210,21 +219,43 @@ export class HostShell {
   }
 
   async #build(args) {
-    // 本物と同じく、最後の . の後ろにもオプションを書ける
-    const options = {};
-    const places = [];
-    for (let rest = args; rest.length;) {
-      const parsed = parseOptions(rest, { flags: ['--no-cache'], values: ['-t', '--tag'] });
-      Object.assign(options, parsed.options);
-      if (parsed.rest.length) places.push(parsed.rest[0]);
-      rest = parsed.rest.slice(1);
-    }
+    const { options, rest: places } = parseMixedOptions(args, { flags: ['--no-cache'], values: ['-t', '--tag'] });
     const name = options['-t'] ?? options['--tag'];
     if (!name) throw usage('build -t イメージ名 [--no-cache]');
     if (places.some((place) => place !== '.')) {
       throw new ContainerError('EUSAGE', 'フォルダーは、この後に出る画面で選びます。build -t 名前 とだけ打ってください');
     }
     return this.#builds.build(normalizeRef(name), { noCache: Boolean(options['--no-cache']) });
+  }
+
+  async #save(args) {
+    const { options, rest: names } = parseMixedOptions(args, { values: ['-o', '--output'] });
+    if (!names.length) throw usage('save [-o ファイル名] イメージ');
+    const file = (options['-o'] ?? options['--output'] ?? `${normalizeRef(names[0]).replace(/[/:]/g, '-')}.tar`).replace(/^\.\//, '');
+    if (!file || /[/\\]/.test(file)) throw new ContainerError('EINVAL', `保存先はダウンロードのフォルダーです。ファイルの名前だけを書いてください: ${file}`);
+    const images = new Set((await this.#engine.images()).map(({ ref }) => ref));
+    const containers = new Set((await this.#engine.ps()).map((c) => c.name));
+    const container = names.find((name) => !images.has(normalizeRef(name)) && containers.has(name));
+    if (container) {
+      throw new ContainerError('ENOIMAGE', `${container} はコンテナです。先に commit ${container} 新しい名前 でイメージにしてください`);
+    }
+    const bytes = await this.#engine.saveImages(names);
+    this.#files.download(file, bytes);
+    return `${file}（${formatSize(bytes.length)}）をダウンロードします。受け取った人は load で読み込めます`;
+  }
+
+  async #load(args) {
+    if (args.length) throw new ContainerError('EUSAGE', 'ファイルは、この後に出る画面で選びます。load とだけ打ってください');
+    const file = await this.#files.pick();
+    if (!file) return 'キャンセルしました';
+    const results = await this.#engine.loadImages(new Uint8Array(await file.arrayBuffer()));
+    const lines = results.map(({ ref, layers, added, status }) => (status === 'same'
+      ? `${ref} は、同じものがすでにあります`
+      : `${ref} を読み込みました（レイヤー${layers}枚、うち新しいもの${added}枚${status === 'replaced' ? '。前の同じ名前のイメージと置き換えました' : ''}）`));
+    if (results.some(({ status }) => status !== 'same')) {
+      lines.push('コンテナの間に隔離はありません。信頼できる人から受け取ったものだけを run してください');
+    }
+    return lines.join('\n');
   }
 
   /** 本物と同じく、新しいものを上に出す。 */

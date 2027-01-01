@@ -71,6 +71,26 @@ export class Engine {
     });
   }
 
+  /** @returns {Promise<Uint8Array>} docker save と同じ構成のtar */
+  saveImages(names) {
+    return this.#changeImages(async () => {
+      const images = new Map();
+      for (const name of names) {
+        const image = await this.getImage(name);
+        images.set(image.ref, image);
+      }
+      const { packImages } = await import('./archive/image-archive.js');
+      return packImages(this.#store, [...images.values()]);
+    });
+  }
+
+  /** @returns storeImages の結果 */
+  async loadImages(bytes) {
+    const { storeImages, unpackImages } = await import('./archive/image-archive.js');
+    const images = await unpackImages(bytes);
+    return this.#changeImages(() => storeImages(this.#store, images));
+  }
+
   /** @returns 使われなくなって消したレイヤーの数 */
   removeImage(name) {
     return this.#changeImages(async () => {

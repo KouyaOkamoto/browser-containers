@@ -9,6 +9,7 @@ import { HostShell } from '../shell/host-shell.js';
 import { bootstrap } from './bootstrap.js';
 import { $, coalesce } from './dom.js';
 import { exitWatcher } from './exit-watcher.js';
+import { downloadFile, pickFile } from './files.js';
 import { FlowDiagram } from './flow-diagram.js';
 import { Terminal } from './terminal.js';
 
@@ -139,6 +140,7 @@ const ready = (async () => {
     openEditor,
     compose,
     builds: await Builds.create({ engine, notify }),
+    files: { download: downloadFile, pick: pickFile },
     openFolder: async (container) => {
       if (container) return folders.reopen(container);
       const handle = await pickFolder();
