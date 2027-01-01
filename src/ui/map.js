@@ -151,6 +151,7 @@ const ready = (async () => {
   });
   onEvent((event) => {
     map.push(event);
+    if (event.type === 'runtime.pull') notify(`${event.name} の実行環境を取得しています（約6MB。初回だけです）`);
     if (event.type.startsWith('server.')) record(event);
     if (event.type.startsWith('container.')) refresh();
   });

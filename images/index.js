@@ -16,6 +16,11 @@ export const definitions = [
     servers: { 8080: '/lib/static.js' },
   },
   {
+    ref: 'python',
+    from: 'base',
+    files: { '/usr/lib/python/runtime.json': file('./python/runtime.json') },
+  },
+  {
     ref: 'api',
     from: 'base',
     files: {

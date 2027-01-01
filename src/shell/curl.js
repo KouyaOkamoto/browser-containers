@@ -1,21 +1,20 @@
 import { ContainerError } from '../core/errors.js';
-import { parseOptions, usage } from './parse.js';
+import { parseMixedOptions, usage } from './parse.js';
 
 /** @param from コンテナの中から送るときの、そのコンテナの名前 */
 export async function curl(args, { fetch, from }) {
   // curl はURLの後ろにもオプションを書けるので、すべて前に集めてから読む
-  const options = {};
-  const urls = [];
-  for (let rest = args; rest.length;) {
-    const parsed = parseOptions(rest, { flags: ['-i', '-s'], values: ['-X', '-d'] });
-    Object.assign(options, parsed.options);
-    if (parsed.rest.length) urls.push(parsed.rest[0]);
-    rest = parsed.rest.slice(1);
-  }
-  if (urls.length !== 1) throw usage('curl [-i] [-X メソッド] [-d 本文] http://コンテナ:ポート/パス');
+  const { options, rest: urls } = parseMixedOptions(args, { flags: ['-i', '-s'], values: ['-X', '-d'], lists: ['-H'] });
+  if (urls.length !== 1) throw usage('curl [-i] [-X メソッド] [-H "名前: 値"] [-d 本文] http://コンテナ:ポート/パス');
   const method = (options['-X'] ?? (options['-d'] === undefined ? 'GET' : 'POST')).toUpperCase();
+  const headers = Object.fromEntries((options['-H'] ?? []).map((line) => {
+    const [, name, value] = /^([\w-]+):\s*(.*)$/.exec(line) ?? [];
+    if (!name) throw new ContainerError('EINVAL', `-H は "名前: 値" の形で書いてください: ${line}`);
+    return [name, value];
+  }));
+  if (from) headers['x-container-from'] = from;
   const response = await fetch(containerUrl(urls[0], from), {
-    method, body: options['-d'], headers: from ? { 'x-container-from': from } : {},
+    method, body: options['-d'], headers,
   });
   const text = await response.text();
   return options['-i'] ? `HTTP ${response.status}\n${text}` : text;

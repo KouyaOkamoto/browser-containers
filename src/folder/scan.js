@@ -4,7 +4,7 @@ const MAX_FILES = 2000;
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /** .env のような秘密を含みうるものや、数の多いものは取り込まない。 */
-export const isIgnored = (name) => name.startsWith('.') || name === 'node_modules';
+export const isIgnored = (name) => name.startsWith('.') || ['node_modules', '__pycache__', 'venv'].includes(name);
 
 /** フォルダーの中のファイルを Map(相対パス → File) で返す。 */
 export async function scanFolder(directory) {

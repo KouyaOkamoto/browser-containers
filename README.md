@@ -63,6 +63,7 @@ $ curl http://api3:3000/users
 |---|---|
 | `container.json` | 書かれたとおりに動かす |
 | `server.js`、`server.ts`、`server.tsx` など | 3000番のサーバーとして動かす |
+| `main.py`、`app.py` | 8000番のPythonのサーバーとして動かす |
 | `index.html` | 静的サイトとして8080番で配信する |
 
 ```json
@@ -121,11 +122,11 @@ $ history hello          # どの行で、どのレイヤーができたか
 
 | 命令 | 使い方 |
 |---|---|
-| `FROM` | `base`（JavaScriptのサーバー）、`static`（静的サイト）、自分で作ったイメージ。Docker Hubのイメージは使えない |
+| `FROM` | `base`（JavaScriptのサーバー）、`python`、`static`（静的サイト）、自分で作ったイメージ。Docker Hubのイメージは使えない |
 | `COPY` | `*` と `?` も使える。`.` で始まるもの、`node_modules`、`Dockerfile` は取り込まない |
-| `RUN` | `npm install` と、コンテナのターミナルにあるコマンド。`&&` でつなげる。`apt-get` などは使えない |
-| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]` のように書く |
-| `EXPOSE` | サーバーのポート。省くと、もとのイメージと同じか3000番 |
+| `RUN` | `npm install`、`pip install` と、コンテナのターミナルにあるコマンド。`&&` でつなげる。`apt-get` などは使えない |
+| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]`、`["uvicorn", "main:app", "--port", "80"]` のように書く |
+| `EXPOSE` | サーバーのポート。省くと、もとのイメージと同じか、3000番（Pythonは8000番） |
 | `WORKDIR` `ENV` | Dockerと同じ |
 
 - `LABEL` `USER` などは読み飛ばします。`ENTRYPOINT`、`ADD`、`ARG`、マルチステージビルドなどはエラーになります。
@@ -172,6 +173,33 @@ $ run --name h hello
 - 静的サイトのコードでは、CSSと画像も `import` できます。CSS Modulesには対応していません。
 - JSXは、指定がなければReactのものとして変換します。変えるには、`tsconfig.json` の `jsxImportSource` に `hono/jsx` や `preact` などを書きます。
 - `namespace`、デコレーター、`tsconfig.json` の `paths`、`import.meta.env` には対応していません。
+
+### Pythonを使う
+
+`main.py`（または `app.py`）のあるフォルダーを `open` すると、中の `app` をサーバーとして動かします。FastAPI、Flask、Djangoが使えます。試すには、付属の [examples/python-api](examples/python-api) を選んでください。
+
+```python
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/")
+def index():
+    return {"message": "こんにちは"}
+```
+
+- パッケージは `requirements.txt` に書くと自動で入ります。コンテナのターミナルでは `pip install パッケージ`、`pip list` が使えます。
+- サーバーではないプログラムは、`python ファイル名` や `python -c "print(1)"` で動かします。60秒で止まります。
+- ほかのコンテナは、`requests.get("http://api:3000/")` のように呼べます（`httpx`、標準の `urllib.request` も同じ）。
+- データベースは、標準の `sqlite3` が使えます。ファイルをボリュームに置けば、コンテナを消しても残ります。
+
+本物のPython（3.14）をWebAssemblyに変換した [Pyodide](https://pyodide.org/) で動かしています。
+
+- 初めて使うときに、実行環境（約6MB）をjsDelivrから取得して保存します。`pull python` で先に済ませておけます。`save` したファイルには含まれないので、受け取った人も1度は取得が要ります。
+- 起動と、保存した後の起動し直しに数秒かかります。
+- スレッド、別のプログラムの起動、データベースなどへの直接の接続（TCP）は使えません。
+- C言語などの部品を含むパッケージは、Pyodide用のものがあるとき（`numpy`、`pandas`、`pydantic` など）だけ使えます。`psycopg2` は使えません。
+- ファイルの変更は、1回の通信が終わるたびに保存されます。同じボリュームを使うほかのコンテナの変更は、起動し直すまで見えません。
 
 ## ブラウザの中で編集する
 
@@ -228,6 +256,7 @@ npm test
 | `src/archive/` | イメージをtarにまとめる、tarから読み込む |
 | `src/folder/` | 手元のフォルダーの読み込みと監視 |
 | `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
+| `src/python/` | Pythonの取得と起動、コンテナのファイルや通信とのつなぎ、`pip` |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |
 | `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase、js-yaml） |
 | `src/editor/` | ブラウザの中のエディター（VS Codeとのつなぎ込み） |

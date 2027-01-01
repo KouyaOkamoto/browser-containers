@@ -5,11 +5,30 @@ export const FS_METHODS = Object.freeze([
   'readFile', 'writeFile', 'appendFile', 'mkdir', 'rm', 'readdir', 'stat', 'exists', 'listFiles',
 ]);
 
+/**
+ * ディレクトリの中身を、まとめて読む。実行環境のメモリに写すときに使う。
+ * @param ignored 読まないディレクトリ
+ * @returns {Promise<{ path, type: 'file' | 'dir', body?: Uint8Array }[]>} 親が先に来る順
+ */
+async function readTree(fs, root, { ignored = [] } = {}) {
+  const prefix = root === '/' ? '/' : `${root}/`;
+  const entries = (await fs.inspect()).filter(({ path, type }) => type !== 'whiteout' && path.startsWith(prefix)
+    && !ignored.some((directory) => path === directory || path.startsWith(`${directory}/`)));
+  return Promise.all(entries.map(async ({ path, type }) => (
+    type === 'file' ? { path, type, body: await fs.readFile(path) } : { path, type })));
+}
+
+/** @param fs OverlayFS か MountedFS */
+export async function invokeFs(fs, method, args) {
+  if (method === 'readTree') return readTree(fs, ...args);
+  if (!FS_METHODS.includes(method)) throw new ContainerError('ENOSYS', `使えない操作です: ${method}`);
+  return fs[method](...args);
+}
+
 /** 呼び出しを実行し、postMessageで運べる { value } か { error } にして返す。 */
 export async function callFs(fs, method, args) {
   try {
-    if (!FS_METHODS.includes(method)) throw new ContainerError('ENOSYS', `使えない操作です: ${method}`);
-    return { value: await fs[method](...args) };
+    return { value: await invokeFs(fs, method, args) };
   } catch (error) {
     return { error: { code: error.code ?? 'EIO', message: error.message } };
   }

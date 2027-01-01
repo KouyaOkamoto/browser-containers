@@ -1,5 +1,6 @@
 import { parseEnv } from '../core/container-options.js';
 import { ContainerError } from '../core/errors.js';
+import { invokeFs } from '../core/fs-protocol.js';
 import { layerSize, saveLayer, sha256 } from '../core/image.js';
 import { OverlayFS, normalizePath, parentOf } from '../core/overlay-fs.js';
 import { MemoryStore } from '../core/store-memory.js';
@@ -7,7 +8,8 @@ import { readBytes } from '../folder/scan.js';
 import { npm } from '../npm/cli.js';
 import { INDEX } from '../npm/packages.js';
 import { ContainerShell } from '../shell/container-shell.js';
-import { tokenize } from '../shell/parse.js';
+import { isPython } from '../python/runtime.js';
+import { parseMixedOptions, tokenize } from '../shell/parse.js';
 import { parseDockerfile, parseJsonForm } from './parse.js';
 
 export const DOCKERFILE = 'Dockerfile';
@@ -62,6 +64,31 @@ export function matchSources(files, pattern) {
     throw new ContainerError('ENOENT', `フォルダーに見つかりません: ${pattern}（. で始まるものと node_modules は取り込みません）`);
   }
   return [...found].sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, isDir]) => ({ path, isDir }));
+}
+
+/**
+ * CMD の単語から、サーバーのファイルとポートを読み取る。
+ *   node server.js ／ python main.py ／ uvicorn main:app --port 80 ／ fastapi run main.py --port 80
+ */
+export function parseCommand([program, ...words]) {
+  const unsupported = () => new ContainerError('ENOSYS',
+    'CMD に書けるのは、サーバーのファイル1つだけです。例: CMD ["node", "server.js"]、CMD ["uvicorn", "main:app", "--port", "8000"]');
+  if (['uvicorn', 'fastapi'].includes(program)) {
+    if (program === 'fastapi' && !['run', 'dev'].includes(words.shift())) throw unsupported();
+    const { options, rest } = parseMixedOptions(words, {
+      flags: ['--reload', '--proxy-headers'], values: ['--host', '--port', '--workers', '--log-level'],
+    });
+    const port = options['--port'];
+    if (rest.length !== 1 || (port !== undefined && !/^[1-9]\d{0,4}$/.test(port))) throw unsupported();
+    if (program === 'fastapi') return { file: rest[0], port };
+    const [, module, name] = /^([\w.]+):(\w+)$/.exec(rest[0]) ?? [];
+    if (!module) throw unsupported();
+    if (!['app', 'application'].includes(name)) throw new ContainerError('ENOSYS', `アプリの変数の名前は app にしてください: ${rest[0]}`);
+    return { file: `${module.replaceAll('.', '/')}.py`, port };
+  }
+  const files = ['node', 'python', 'python3'].includes(program) ? words : [program, ...words];
+  if (files.length !== 1 || !/\.([cm]?js|tsx?|jsx|py)$/.test(files[0])) throw unsupported();
+  return { file: files[0] };
 }
 
 class Build {
@@ -153,21 +180,17 @@ class Build {
     }
   }
 
-  /** CMD ["node", "server.js"] から、サーバーのファイルを取り出す。 */
+  /** CMD から、サーバーのファイルと、書かれていればポートを取り出す。 */
   #readCommand(args) {
-    const words = parseJsonForm(args) ?? tokenize(args);
-    if (words[0] === 'node') words.shift();
-    if (words.length !== 1 || !/\.([cm]?js|tsx?|jsx)$/.test(words[0])) {
-      throw new ContainerError('ENOSYS', 'CMD に書けるのは、サーバーのファイル1つだけです。例: CMD ["node", "server.js"]');
-    }
-    return join(this.workdir, words[0]);
+    const { file, port } = parseCommand(parseJsonForm(args) ?? tokenize(args));
+    return { entry: join(this.workdir, file), port };
   }
 
   #shell(fs) {
     const reject = () => { throw new ContainerError('ENOSYS', 'RUN の中では使えません'); };
     // コンテナはまだないので、作りかけのファイルシステムにだけつなぐ
     return {
-      engine: { fs: (id, method, ...args) => fs[method](...args), restartServers: async () => {} },
+      engine: { fs: (id, method, ...args) => invokeFs(fs, method, args), restartServers: async () => {} },
       container: { id: 'build', name: 'build', image: '', workdir: this.workdir, env: this.env },
       openEditor: reject,
       fetch: reject,
@@ -239,11 +262,12 @@ class Build {
     if (!this.#command && entries.length !== 1) {
       throw new ContainerError('EINVAL', '動かすサーバーを、CMD ["node", "server.js"] のように書いてください');
     }
-    const entry = this.#command ?? entries[0];
+    const entry = this.#command?.entry ?? entries[0];
     const fs = await OverlayFS.open({ store: this.#store, containerId: 'check', layerIds: this.layers });
     if (!await fs.exists(entry)) throw new ContainerError('ENOENT', `CMD のファイルがイメージの中にありません: ${entry}`);
     const inherited = Object.keys(this.servers);
-    const ports = this.#ports.length ? this.#ports : inherited.length ? inherited : ['3000'];
+    const fallback = isPython(entry) ? '8000' : '3000';
+    const ports = this.#command?.port ? [this.#command.port] : this.#ports.length ? this.#ports : inherited.length ? inherited : [fallback];
     this.servers = Object.fromEntries(ports.map((port) => [port, entry]));
   }
 }

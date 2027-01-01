@@ -64,7 +64,9 @@ export function parseMixedOptions(args, spec) {
   const words = [];
   for (let rest = args; rest.length;) {
     const parsed = parseOptions(rest, spec);
-    Object.assign(options, parsed.options);
+    for (const [name, value] of Object.entries(parsed.options)) {
+      options[name] = Array.isArray(value) ? [...options[name] ?? [], ...value] : value;
+    }
     words.push(...parsed.rest.slice(0, 1));
     rest = parsed.rest.slice(1);
   }

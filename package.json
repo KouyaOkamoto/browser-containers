@@ -14,7 +14,8 @@
     "node": ">=20"
   },
   "devDependencies": {
-    "playwright": "1.63.0"
+    "playwright": "1.63.0",
+    "pyodide": "314.0.8"
   },
   "dependencies": {
     "vscode-web": "1.91.1"

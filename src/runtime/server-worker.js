@@ -1,16 +1,12 @@
 // サーバー用Workerの入口。コンテナ内のモジュールを読み込み、fetch(request, ctx) を呼ぶ。
 import { FS_METHODS } from '../core/fs-protocol.js';
+import { WorkerFs } from './worker-fs.js';
+import { connectNetwork, serverUrl } from './worker-network.js';
 
-let nextId = 0;
-const pendingFs = new Map();
 let handler;
 let ctx;
-
-const callFs = (method) => (...args) => new Promise((resolve, reject) => {
-  const id = nextId++;
-  pendingFs.set(id, { resolve, reject });
-  postMessage({ type: 'fs', id, method, args });
-});
+const remote = new WorkerFs();
+const callFs = (method) => (...args) => remote.call(method, ...args);
 
 const format = (args) => args.map((a) => {
   if (a instanceof Error) return a.stack ?? String(a);
@@ -43,16 +39,6 @@ function createContext({ container, port, env }) {
   });
 }
 
-/** fetch('http://api:3000/users') のような、Dockerと同じ書き方でもコンテナを呼べるようにする。 */
-function resolveContainerUrl(input, self) {
-  const url = new URL(input instanceof Request ? input.url : input, location.href);
-  const isContainer = url.protocol === 'http:' && url.origin !== location.origin && /^[a-z0-9][a-z0-9_-]*$/.test(url.hostname);
-  if (!isContainer) return input;
-  const name = url.hostname === 'localhost' ? self : url.hostname;
-  const target = new URL(`../../@${name}/${url.port || 80}${url.pathname}${url.search}`, import.meta.url);
-  return input instanceof Request ? new Request(target, input) : target;
-}
-
 const NODE_MODULES = new Set(['assert', 'buffer', 'child_process', 'crypto', 'events', 'fs', 'fs/promises',
   'http', 'https', 'net', 'os', 'path', 'process', 'stream', 'url', 'util', 'worker_threads', 'zlib']);
 
@@ -65,18 +51,37 @@ function explain(message) {
   return `${message}\n→ パッケージなら、コンテナの中で npm install ${name} と打つか、package.json の dependencies に書いてください（Node.js専用のものは動きません）`;
 }
 
+async function startJavaScript({ source, env }) {
+  // Node.js向けの書き方でも環境変数を読めるようにする。browser は、Node.jsと間違えられないための印
+  globalThis.process = { env: { ...env }, browser: true };
+  const module = await import(source);
+  if (typeof module.default?.fetch !== 'function') {
+    throw new Error('export default { fetch(request, ctx) {} } の形にしてください');
+  }
+  return module.default;
+}
+
+async function startPython({ entry, container, port, env, workdir }) {
+  const { startPythonServer } = await import('../python/server.js');
+  return startPythonServer({ entry, container, port, env, workdir, log, remote: (method, ...args) => remote.call(method, ...args) });
+}
+
+/** サーバーが自分の名前や / から始まるパスで書いた移動先を、ブラウザから届くURLに直す。 */
+function fixLocation(response) {
+  const location = response.headers.get('location');
+  if (!location || !(response.status >= 300 && response.status < 400)) return [...response.headers];
+  const own = `http://${ctx.container}:${ctx.port}`;
+  const target = new URL(location, `${own}/`);
+  const isOwn = target.origin === own && (location.startsWith('/') || location.startsWith(own)) && !location.startsWith('/@');
+  return [...response.headers].map(([name, value]) => (
+    name === 'location' && isOwn ? [name, serverUrl(ctx.container, ctx.port, target.pathname + target.search + target.hash).href] : [name, value]));
+}
+
 async function init(message) {
   try {
     ctx = createContext(message);
-    // Node.js向けの書き方でも環境変数を読めるようにする。browser は、Node.jsと間違えられないための印
-    globalThis.process = { env: { ...message.env }, browser: true };
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async (input, options) => originalFetch(resolveContainerUrl(input, message.container), options);
-    const module = await import(message.source);
-    if (typeof module.default?.fetch !== 'function') {
-      throw new Error('export default { fetch(request, ctx) {} } の形にしてください');
-    }
-    handler = module.default;
+    connectNetwork(message.container);
+    handler = message.entry.endsWith('.py') ? await startPython(message) : await startJavaScript(message);
     postMessage({ type: 'listening' });
   } catch (error) {
     postMessage({ type: 'failed', message: explain(String(error?.message ?? error)) });
@@ -96,17 +101,13 @@ async function respond({ id, url, init: requestInit }) {
   postMessage({
     type: 'response',
     id,
-    reply: { status: response.status, headers: [...response.headers], body },
+    reply: { status: response.status, headers: fixLocation(response), body },
   }, body ? [body] : []);
 }
 
 self.onmessage = ({ data }) => {
   if (data.type === 'init') init(data);
   else if (data.type === 'request') respond(data);
-  else if (data.type === 'fs-result') {
-    const { resolve, reject } = pendingFs.get(data.id);
-    pendingFs.delete(data.id);
-    if (data.error) reject(Object.assign(new Error(data.error.message), { code: data.error.code }));
-    else resolve(data.value);
-  }
+  else if (data.type === 'fs-result') remote.settle(data);
+  else if (data.type === 'fs-change') handler?.onFileChange?.(data.path);
 };

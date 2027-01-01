@@ -174,3 +174,18 @@
 - `build` のキャッシュの鍵は入れない。受け取ったレイヤーが、自分の `build` で知らないうちに使われるのを防ぐ。
 - 付属のイメージと同じ名前で中身が違うものは、読み込まない。付属のものの版が違う相手に `save base` を渡すと起こる。
 - ファイルは全体をメモリに載せる。数百MBのイメージは想定していない。
+
+## Python
+
+- Pyodide 314.0.8（Python 3.14、MPL-2.0）を使う。本体は同梱せず、初回にjsDelivrから取得してCache Storageに置き、Service Workerが返す。どの版を使うかは、イメージの中の `/usr/lib/python/runtime.json` に書く。
+- 言語ごとの違いは「起動して `{ fetch(request) }` を返す」ことに閉じ込めた（`src/python/server.js`）。受け取り、宛先探し、記録などはJavaScriptのサーバーと同じコードが動く。
+- **ファイルのつなぎ**（`emscripten-files.js`）はPython専用ではなく、Emscriptenで変換した実行環境なら使える。起動時にすべてをメモリに写し、通信が1回終わるたびに、更新日時とサイズを比べて変わった分を書き戻す。コンテナの側で変わったファイルは、次の通信の前に写す。
+- 応答を返した後に続く処理（FastAPIのBackgroundTasksなど）が書いたファイルは、その処理が終わってから保存する。通信と関係なく動き続ける処理が書いたものは、次の通信まで保存されない。
+- **通信のつなぎ**（`bridge.py`）は、ASGIとWSGIの両方に対応する。`app` が非同期の関数かどうかで見分ける。
+- ブラウザのPythonはスレッドを作れない。FastAPIは普通の `def` をスレッドに任せるので、`anyio.to_thread.run_sync` をその場で実行する関数に替えた。その間、ほかの通信は待たされる。
+- `pip` は、別のWorkerで micropip（Pyodideの公式のインストーラー）に選ばせ、結果のwheelをファイルのまま `/usr/lib/python/wheels` に置く。展開すると数百個のファイルになり、起動時に写すのが遅くなるため。`site-packages` の中は、コンテナのターミナルからは見えない。
+- `fastapi[standard]` と `uvicorn[standard]` は、ブラウザで動かない部品を含むので、`[standard]` を外して扱う。uvicorn自体も使っていない。
+- 保存のたびに、Pythonを起動し直す。ヘッドレスのChromiumで、FastAPIの最初の応答まで約2.5〜3秒だった。起動中への通信は60秒まで待つ。
+- Dockerと違い、`if __name__ == "__main__":` の中は実行しない。`uvicorn.run(...)` が書いてあっても、そのまま動く。
+- サーバーが返す移動先（`Location`）が自分の名前や `/` で始まるときは、ブラウザから届くURLに直す。JavaScriptのサーバーにも効く。
+- FastAPI、Flask、Django、starlette、requests、httpx、numpyが実物で動くことは、手動で確認した。自動テストでは、配布元の代役を使う。
