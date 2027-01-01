@@ -8,6 +8,6 @@ export async function bootstrap() {
   const clientId = await connectServiceWorker();
   const store = await IdbStore.open();
   const engine = new Engine(store);
-  for (const definition of definitions) await engine.build(definition);
+  for (const definition of definitions) await engine.build({ ...definition, builtin: true });
   return { clientId, store, engine };
 }

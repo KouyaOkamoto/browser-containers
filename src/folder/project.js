@@ -20,7 +20,7 @@ export async function readProject(files) {
   if (server) return { from: 'base', servers: { 3000: `${APP_DIR}/${server}` } };
   if (files.has('index.html')) return { from: 'static', servers: {} };
   throw new ContainerError('ENOENTRY',
-    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、index.html、${CONFIG} のどれかを置いてください`);
+    `動かすものが見つかりません。フォルダーの直下に server.js（server.ts）、index.html、${CONFIG} のどれかを置いてください${files.has('Dockerfile') ? '。Dockerfile から作るには、build -t 名前 を使います' : ''}`);
 }
 
 async function readConfig(files) {

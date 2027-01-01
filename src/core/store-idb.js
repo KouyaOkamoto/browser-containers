@@ -64,6 +64,32 @@ export class IdbStore {
 
   getImage(ref) { return this.#read('images', (s) => s.get(ref)); }
   putImage(image) { return this.#write(['images'], (tx) => tx.objectStore('images').put(image)); }
+  deleteImage(ref) { return this.#write(['images'], (tx) => tx.objectStore('images').delete(ref)); }
+  /** どのイメージとコンテナからも使われていないレイヤーと、その本体を消す。 @returns 消したレイヤーのID */
+  async collectGarbage() {
+    const removed = [];
+    const tx = this.#db.transaction(['images', 'containers', 'layers', 'blobs'], 'readwrite');
+    const done = new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    const [images, containers, layers, blobs] = await Promise.all([
+      asPromise(tx.objectStore('images').getAll()), asPromise(tx.objectStore('containers').getAll()),
+      asPromise(tx.objectStore('layers').getAll()), asPromise(tx.objectStore('blobs').getAllKeys()),
+    ]);
+    const used = new Set([...images, ...containers].flatMap((c) => c.layers));
+    const hashes = new Set();
+    for (const { id, entries } of layers) {
+      if (used.has(id)) for (const { hash } of entries) hashes.add(hash);
+      else {
+        tx.objectStore('layers').delete(id);
+        removed.push(id);
+      }
+    }
+    for (const hash of blobs) if (!hashes.has(hash)) tx.objectStore('blobs').delete(hash);
+    await done;
+    return removed;
+  }
   listImages() { return this.#read('images', (s) => s.getAll()); }
 
   async addContainer(container) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { parseEnv, parseMount, parseMounts } from '../src/core/container-options.js';
+import { normalizeRef, parseEnv, parseMount, parseMounts } from '../src/core/container-options.js';
 import { ContainerError } from '../src/core/errors.js';
 import { buildImage } from '../src/core/image.js';
 import { OverlayFS } from '../src/core/overlay-fs.js';
@@ -79,6 +79,19 @@ test('run に環境変数とボリュームを渡す', async () => {
   assert.deepEqual(created, { name: 'x', env: { A: '1', B: 'x=y z', C: '' }, volumes: ['data:/data', 'log:/log:ro'] });
   await fails('volume', /使い方/);
   await fails('run --mount a api', /-v/);
+});
+
+test('&& でつなぐと、失敗した所で止まる', async () => {
+  assert.equal(await ok('echo a && echo b > /b && cat /b', inside), 'a\nb\n');
+  await fails('cat /none && echo c > /c', /ENOENT/, inside);
+  await fails('cat /c', /ENOENT/, inside);
+  await fails('echo a &&', /&&/, inside);
+});
+
+test('イメージの名前を確かめる', () => {
+  assert.equal(normalizeRef('a/b:latest'), 'a/b');
+  assert.equal(normalizeRef('a:v1.2'), 'a:v1.2');
+  for (const name of ['A', '', 'a b', 'a:', 'a:b:c']) assert.throws(() => normalizeRef(name), { code: 'EINVAL' });
 });
 
 test('環境変数とボリュームの書き方を確かめる', () => {

@@ -13,6 +13,7 @@ const HELP = `使えるコマンド
                    localhost はこのコンテナ自身を指す
   env              環境変数の一覧。$NAME と書くと値に置き換わる
   npm install [パッケージ]   npm uninstall パッケージ   npm ls
+  A && B           Aが成功したらBを実行する
   clear            表示を消す
   exit             このタブを閉じる`;
 
@@ -47,16 +48,30 @@ export class ContainerShell {
     }
   }
 
-  /** 1行を解釈して実行する。使える記号は、最後の「> パス」と「>> パス」だけ。 */
+  /** 1行を解釈して実行する。使える記号は && と、各コマンドの最後の「> パス」「>> パス」だけ。 */
   async evaluate(line) {
-    const tokens = tokenize(line, this.#container.env ?? {});
-    if (!tokens.length) return '';
+    const commands = [[]];
+    for (const token of tokenize(line, this.#container.env ?? {})) {
+      if (token.op === '&&') commands.push([]);
+      else commands.at(-1).push(token);
+    }
+    if (commands.length === 1 && !commands[0].length) return '';
+    if (commands.some((tokens) => !tokens.length)) throw new ContainerError('ESYNTAX', '&& の前後にコマンドを書いてください');
+    let output = '';
+    for (const tokens of commands) {
+      if (output && !output.endsWith('\n')) output += '\n';
+      output += await this.#evaluateOne(tokens);
+    }
+    return output;
+  }
+
+  async #evaluateOne(tokens) {
     const at = tokens.findIndex((token) => typeof token !== 'string');
     if (at === -1) return this.execute(tokens[0], tokens.slice(1));
     const { op } = tokens[at];
     const [target, extra] = tokens.slice(at + 1);
     if (!['>', '>>'].includes(op) || at === 0 || typeof target !== 'string' || extra !== undefined) {
-      throw new ContainerError('ESYNTAX', '使える記号は、最後の「> パス」か「>> パス」だけです');
+      throw new ContainerError('ESYNTAX', '使える記号は && と、最後の「> パス」「>> パス」だけです');
     }
     const output = await this.execute(tokens[0], tokens.slice(1, at));
     await this.#fs(op === '>' ? 'writeFile' : 'appendFile', this.#resolve(target), output);

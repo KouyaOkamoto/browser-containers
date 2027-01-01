@@ -1,5 +1,6 @@
 import { Compose, isComposeProject } from '../compose/compose.js';
 import { onEvent } from '../core/events.js';
+import { Builds } from '../dockerfile/builds.js';
 import { Folders, pickFolder } from '../folder/folders.js';
 import { ContainerHost } from '../runtime/container-host.js';
 import { appUrl } from '../runtime/service-worker-client.js';
@@ -137,6 +138,7 @@ const ready = (async () => {
     attach,
     openEditor,
     compose,
+    builds: await Builds.create({ engine, notify }),
     openFolder: async (container) => {
       if (container) return folders.reopen(container);
       const handle = await pickFolder();

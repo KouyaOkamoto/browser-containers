@@ -28,12 +28,15 @@ async function findRoot(engine, id, cwd) {
 export async function npm([command, ...args], { engine, container, cwd, cdn = new Cdn() }) {
   const root = await findRoot(engine, container.id, cwd);
   const project = containerProject(engine, container.id, root);
-  const { rest } = parseOptions(args, { flags: ['-S', '--save'] });
+  const { rest } = parseOptions(args, {
+    flags: ['-S', '--save', '--production', '--no-audit', '--no-fund', '--silent'], values: ['--omit'],
+  });
   const manifest = await readManifest(project);
   const dependencies = { ...manifest.dependencies };
 
   switch (command) {
     case 'install':
+    case 'ci':
     case 'i':
     case 'add': {
       const requests = rest.map(parseRequest);

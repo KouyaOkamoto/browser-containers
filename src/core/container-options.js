@@ -4,6 +4,15 @@ import { normalizePath } from './overlay-fs.js';
 const VOLUME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** イメージの名前を確かめる。:latest は、付けても付けなくても同じ。 */
+export function normalizeRef(name) {
+  const ref = String(name).replace(/:latest$/, '');
+  if (!/^[a-z0-9][a-z0-9_.\/-]*(:[\w.-]+)?$/.test(ref)) {
+    throw new ContainerError('EINVAL', `イメージの名前に使えるのは英小文字、数字、_ . - / と、:タグ です: ${name}`);
+  }
+  return ref;
+}
+
 export function assertVolumeName(name) {
   if (typeof name !== 'string' || !VOLUME_NAME.test(name)) {
     throw new ContainerError('EINVAL', `ボリュームの名前に使えるのは英数字、_ . - です: ${name}`);

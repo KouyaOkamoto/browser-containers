@@ -134,7 +134,7 @@ export const cases = {
     await fs.rm('/lib', { recursive: true });
     await fs.mkdir('/lib');
     await fs.writeFile('/lib/new.js', 'N');
-    const container = { id: 'c1', layers: image.layers, servers: { 80: '/lib/new.js' } };
+    const container = { id: 'c1', image: 'base', layers: image.layers, servers: { 80: '/lib/new.js' } };
     const committed = await commitContainer(store, container, 'v2');
     equal(committed.layers.slice(0, -1), image.layers);
     equal(committed.servers, { 80: '/lib/new.js' });
@@ -211,5 +211,19 @@ export const cases = {
     equal((await store.listUpper(volumeId('v'))).map((e) => e.path), ['/x']);
     equal(await store.deleteVolume('v', volumeId('v')), []);
     equal([await store.listVolumes(), await store.listUpper(volumeId('v'))], [[], []]);
+  },
+  '使われなくなったレイヤーと本体だけを消す': async (store) => {
+    const { image } = await setup(store);
+    const other = await buildImage(store, { ref: 'other', from: 'base', files: { '/x': 'only-other', '/y': 'hello' } });
+    await store.addContainer({ id: 'c5', name: 'user', layers: other.layers });
+    await store.deleteImage('other');
+    equal(await store.collectGarbage(), []);
+    await store.deleteContainer('c5');
+    const layer = await store.getLayer(other.layers.at(-1));
+    const hashOf = (path) => layer.entries.find((e) => e.path === path).hash;
+    equal(await store.collectGarbage(), [layer.id]);
+    equal((await store.getBlob(hashOf('/x'))) === undefined, true);
+    equal(new TextDecoder().decode(await store.getBlob(hashOf('/y'))), 'hello'); // base も使っている
+    equal((await store.getLayer(image.layers[0])).id, image.layers[0]);
   },
 };

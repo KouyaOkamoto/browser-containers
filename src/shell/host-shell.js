@@ -1,3 +1,4 @@
+import { normalizeRef } from '../core/container-options.js';
 import { ContainerError } from '../core/errors.js';
 import { pickName } from '../core/names.js';
 import { ContainerShell } from './container-shell.js';
@@ -6,22 +7,23 @@ import { parseOptions, tokenize, usage } from './parse.js';
 
 /** 本物のDockerにはあるが、ここにはないもの。理由を伝える。 */
 const UNSUPPORTED = {
-  build: 'イメージの定義は images/index.js に書きます。動いているコンテナから作るなら commit を使ってください',
   pull: 'イメージの配布元（レジストリ）はありません。使えるイメージは images で見られます',
   push: 'イメージの配布元（レジストリ）はありません',
-  rmi: 'イメージの削除にはまだ対応していません',
-  'compose build': '保存すると自動で反映されるので、build は要りません',
+  'compose build': 'build は要りません。compose up が、変わった所だけを作り直します',
   network: 'ネットワークを作らなくても、すべてのコンテナが名前で通信できます',
 };
 
 const HELP = `使えるコマンド（先頭に docker を付けても動きます）
   open                           手元のフォルダーを選んで、コンテナにする
   open コンテナ                  フォルダーの監視を再開する
-  compose up / down [-v] / ps / logs / stop / restart / ls
+  compose up / down [-v] / ps / logs / stop / restart / ls / forget
                                  compose.yaml に書いた複数のコンテナをまとめて動かす
   edit コンテナ [パス]           中のファイルを、別タブのエディターで開く
   ps [-a]                        実行中のコンテナ（-a で停止中も）
   images                         イメージの一覧
+  build -t 名前 [--no-cache]     フォルダーの Dockerfile からイメージを作る
+  history イメージ               イメージのレイヤーが、どの行でできたか
+  tag イメージ 新しい名前 / rmi イメージ
   run [オプション] イメージ      コンテナを作って起動する
       --name 名前                名前を付ける
       -e 名前=値                 環境変数を渡す（いくつでも）
@@ -30,6 +32,7 @@ const HELP = `使えるコマンド（先頭に docker を付けても動きま�
   logs コンテナ                  サーバーの記録（このページを開いてからの分）
   rm [-f] コンテナ               削除する（-f で実行中でも）
   inspect コンテナ               設定を調べる
+  diff コンテナ                  イメージから変わったファイル（A:追加 C:変更 D:削除）
   volume ls / create / rm / inspect 名前
                                  コンテナを消しても残る、データの置き場所
   commit コンテナ 新イメージ     書き込み層をレイヤーとして固める
@@ -48,6 +51,8 @@ const table = (rows) => {
   return rows.map((row) => row.map((cell, i) => cell.padEnd(widths[i])).join('   ').trimEnd()).join('\n');
 };
 
+const formatSize = (bytes) => (bytes < 1000 ? `${bytes}B` : bytes < 1e6 ? `${(bytes / 1000).toFixed(1)}kB` : `${(bytes / 1e6).toFixed(1)}MB`);
+
 /** ブラウザ側のターミナル。docker風のコマンドを解釈する。画面には依存せず、結果を文字列で返す。 */
 export class HostShell {
   #engine;
@@ -55,6 +60,7 @@ export class HostShell {
   #attach;
   #openFolder;
   #compose;
+  #builds;
   #logs;
   #openEditor;
   #fetch;
@@ -64,15 +70,17 @@ export class HostShell {
    * @param attach コンテナの中のターミナルを開く関数
    * @param openFolder フォルダーを開く関数。コンテナを渡すと、その監視を再開する
    * @param compose 複数のコンテナをまとめて動かす Compose
+   * @param builds フォルダーからイメージを作る Builds
    * @param logs コンテナ名から、サーバーの記録を文字列で返す関数
    * @param openEditor エディターを別タブで開く関数 (container, { folder, file })
    */
-  constructor({ engine, start, attach, openFolder, compose, logs, openEditor, fetch = (...args) => globalThis.fetch(...args) }) {
+  constructor({ engine, start, attach, openFolder, compose, builds, logs, openEditor, fetch = (...args) => globalThis.fetch(...args) }) {
     this.#engine = engine;
     this.#start = start;
     this.#attach = attach;
     this.#openFolder = openFolder;
     this.#compose = compose;
+    this.#builds = builds;
     this.#logs = logs;
     this.#openEditor = openEditor;
     this.#fetch = fetch;
@@ -106,6 +114,28 @@ export class HostShell {
       '--help': () => HELP,
       ps: () => this.#ps(args),
       images: () => this.#images(),
+      build: () => this.#build(args),
+      history: () => this.#history(args),
+      diff: async () => {
+        if (args.length !== 1) throw usage('diff コンテナ');
+        const changes = await this.#engine.diff((await this.#find(args[0])).id);
+        return changes.map(({ kind, path }) => `${kind} ${path}`).join('\n') || '（イメージから変わっていません）';
+      },
+      tag: async () => {
+        if (args.length !== 2) throw usage('tag イメージ 新しい名前');
+        await this.#engine.tag(...args);
+        return args[1];
+      },
+      rmi: async () => {
+        if (!args.length) throw usage('rmi イメージ');
+        const lines = [];
+        for (const name of args) {
+          const count = await this.#engine.removeImage(name);
+          await this.#builds.forget(normalizeRef(name));
+          lines.push(`${name}${count ? `（使われなくなったレイヤー${count}枚も消しました）` : ''}`);
+        }
+        return lines.join('\n');
+      },
       run: () => this.#run(args),
       start: () => this.#each(args, 'start コンテナ', (c) => (c.running ? undefined : this.#start(c.id))),
       stop: () => this.#each(args, 'stop コンテナ', (c) => this.#engine.stop(c.id)),
@@ -179,6 +209,32 @@ export class HostShell {
     ]);
   }
 
+  async #build(args) {
+    // 本物と同じく、最後の . の後ろにもオプションを書ける
+    const options = {};
+    const places = [];
+    for (let rest = args; rest.length;) {
+      const parsed = parseOptions(rest, { flags: ['--no-cache'], values: ['-t', '--tag'] });
+      Object.assign(options, parsed.options);
+      if (parsed.rest.length) places.push(parsed.rest[0]);
+      rest = parsed.rest.slice(1);
+    }
+    const name = options['-t'] ?? options['--tag'];
+    if (!name) throw usage('build -t イメージ名 [--no-cache]');
+    if (places.some((place) => place !== '.')) {
+      throw new ContainerError('EUSAGE', 'フォルダーは、この後に出る画面で選びます。build -t 名前 とだけ打ってください');
+    }
+    return this.#builds.build(normalizeRef(name), { noCache: Boolean(options['--no-cache']) });
+  }
+
+  /** 本物と同じく、新しいものを上に出す。 */
+  async #history(args) {
+    if (args.length !== 1) throw usage('history イメージ');
+    const { history = [] } = await this.#engine.getImage(args[0]);
+    return table([['LAYER', 'SIZE', 'CREATED BY'], ...history.toReversed().map(({ layer, size, instruction }) => [
+      layer?.slice(0, 12) ?? '-', formatSize(size), instruction])]);
+  }
+
   async #run(args) {
     if (args.some((a) => /^(-p|--publish)/.test(a))) {
       throw new ContainerError('EUSAGE', '-p は要りません。どのポートも http://コンテナ:ポート/ で呼べます');
@@ -191,7 +247,7 @@ export class HostShell {
     });
     if (!image) throw usage('run [--name 名前] [-e 名前=値] [-v ボリューム:/パス] イメージ');
     if (command.length) {
-      throw new ContainerError('EUSAGE', '起動するサーバーはイメージで決まっています。--name などのオプションは、イメージより前に付けてください');
+      throw new ContainerError('EUSAGE', '起動するサーバーはイメージで決まっています（Dockerfile の CMD）。--name などのオプションは、イメージより前に付けてください');
     }
     const name = options['--name'] ?? pickName(image, (await this.#engine.ps()).map((c) => c.name));
     const container = await this.#engine.create({
@@ -230,9 +286,9 @@ export class HostShell {
   /** サービス名を省くと、プロジェクトのすべてのコンテナが対象になる。 */
   async #composeCommand(args) {
     const { options: { '-p': name }, rest: [action, ...rest] } = parseOptions(args, { values: ['-p'] });
-    const help = 'compose [-p プロジェクト] up / down [-v] / ps / logs / stop / start / restart [サービス] / ls';
+    const help = 'compose [-p プロジェクト] up / down [-v] / ps / logs / stop / start / restart [サービス] / ls / forget';
     const select = async (services) => {
-      const project = await this.#compose.find(name);
+      const project = await this.#compose.find(name, { isActive: true });
       const unknown = services.find((service) => !project.containers.some((c) => c.compose.service === service));
       if (unknown !== undefined) throw new ContainerError('ENOSERVICE', `サービスのコンテナがありません: ${unknown}（compose ps で一覧を見られます）`);
       return project.containers.filter((c) => !services.length || services.includes(c.compose.service));
@@ -254,7 +310,7 @@ export class HostShell {
       case 'down': {
         const { options, rest: extra } = parseOptions(rest, { flags: ['-v', '--volumes'] });
         if (extra.length) throw usage(help);
-        const removed = await this.#compose.down(await this.#compose.find(name), {
+        const removed = await this.#compose.down(await this.#compose.find(name, { isActive: true }), {
           withVolumes: Boolean(options['-v'] ?? options['--volumes']),
         });
         return removed.length ? `${removed.join('\n')}\nを削除しました` : '削除するものはありません';
@@ -274,6 +330,11 @@ export class HostShell {
       case 'ls':
         return table([['NAME', 'STATUS'], ...(await this.#compose.list()).map(({ name: project, containers }) => [
           project, containers.length ? `${containers.filter((c) => c.running).length}/${containers.length} Up` : '-'])]);
+      case 'forget': {
+        if (name === undefined) throw usage('compose -p プロジェクト forget');
+        await this.#compose.forget(await this.#compose.find(name));
+        return `${name} を一覧から外しました`;
+      }
       default:
         if (Object.hasOwn(UNSUPPORTED, `compose ${action}`)) throw new ContainerError('ENOSYS', UNSUPPORTED[`compose ${action}`]);
         throw usage(help);
