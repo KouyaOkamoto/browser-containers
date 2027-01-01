@@ -69,7 +69,7 @@ export function matchSources(files, pattern) {
 /**
  * CMD の単語から、サーバーのファイルとポートを読み取る。
  *   node server.js ／ python main.py ／ uvicorn main:app --port 80 ／ fastapi run main.py --port 80
- *   java Main.java ／ java -cp . com.example.Main（RUN javac で作った .class を使う）
+ *   /app.wasm ／ java Main.java ／ java -cp . com.example.Main（RUN javac で作った .class を使う）
  */
 export function parseCommand([program, ...words]) {
   const unsupported = () => new ContainerError('ENOSYS',
@@ -93,7 +93,7 @@ export function parseCommand([program, ...words]) {
     return { file: words[0].endsWith('.java') ? words[0] : `${words[0].replaceAll('.', '/')}.class` };
   }
   const files = ['node', 'python', 'python3'].includes(program) ? words : [program, ...words];
-  if (files.length !== 1 || !/\.([cm]?js|tsx?|jsx|py|java)$/.test(files[0])) throw unsupported();
+  if (files.length !== 1 || !/\.([cm]?js|tsx?|jsx|py|java|wasm)$/.test(files[0])) throw unsupported();
   return { file: files[0] };
 }
 

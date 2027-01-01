@@ -17,6 +17,7 @@ const HELP = `使えるコマンド
                    python のイメージから作ったコンテナで使える
   java ファイル.java   java クラス名   javac ファイル.java …
                    java のイメージから作ったコンテナで使える（Built with CheerpJ）
+  ./ファイル.wasm [引数]   WASI向けに作ったプログラムを動かす
   A && B           Aが成功したらBを実行する
   clear            表示を消す
   exit             このタブを閉じる`;
@@ -159,6 +160,10 @@ export class ContainerShell {
         return java(command, args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
       }
       default:
+        if (command.endsWith('.wasm')) {
+          const { wasm } = await import('../wasi/cli.js');
+          return wasm(command, args, { engine: this.#engine, container: this.#container, cwd: this.#cwd });
+        }
         throw new ContainerError('ENOCMD', HOST_COMMANDS.includes(command)
           ? `${command} はコンテナの外のコマンドです。「ブラウザ」のターミナルで実行してください`
           : `コンテナの中に ${command} はありません（help で一覧を見られます）`);

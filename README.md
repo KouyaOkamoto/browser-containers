@@ -65,6 +65,7 @@ $ curl http://api3:3000/users
 | `server.js`、`server.ts`、`server.tsx` など | 3000番のサーバーとして動かす |
 | `main.py`、`app.py` | 8000番のPythonのサーバーとして動かす |
 | `Main.java` | 8080番のJavaのサーバーとして動かす |
+| `main.wasm` | 8080番のサーバーとして動かす（WASI） |
 | `index.html` | 静的サイトとして8080番で配信する |
 
 ```json
@@ -126,7 +127,7 @@ $ history hello          # どの行で、どのレイヤーができたか
 | `FROM` | `base`（JavaScriptのサーバー）、`python`、`java`、`static`（静的サイト）、自分で作ったイメージ。Docker Hubのイメージは使えない |
 | `COPY` | `*` と `?` も使える。`.` で始まるもの、`node_modules`、`Dockerfile` は取り込まない |
 | `RUN` | `npm install`、`pip install`、`javac` と、コンテナのターミナルにあるコマンド。`&&` でつなげる。`apt-get` などは使えない |
-| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]`、`["uvicorn", "main:app", "--port", "80"]`、`["java", "Main"]` のように書く |
+| `CMD` | サーバーのファイル1つだけ。`["node", "server.js"]`、`["uvicorn", "main:app", "--port", "80"]`、`["java", "Main"]`、`["/main.wasm"]` のように書く |
 | `EXPOSE` | サーバーのポート。省くと、もとのイメージと同じか、3000番（Pythonは8000番、Javaは8080番） |
 | `WORKDIR` `ENV` | Dockerと同じ |
 
@@ -221,6 +222,35 @@ def index():
 - 別のスレッドで動き続ける処理は、保存しても止まりません。`restart` で止まります。
 - Spring BootやMaven、Gradle、`java -jar` には対応していません。
 
+### Go、Rust、Cなどを使う（WASI）
+
+手元で `.wasm` に変換したプログラムを動かせます。変換は、ブラウザの中ではできません。試すには、付属の [examples/wasi-api](examples/wasi-api)（Rust）を選んでください。
+
+| 言語 | 変換のしかた |
+|---|---|
+| Go | `GOOS=wasip1 GOARCH=wasm go build -o main.wasm` |
+| Rust | `rustup target add wasm32-wasip1` の後に `rustc --target wasm32-wasip1 main.rs` |
+| C、C++ | [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) の `clang` |
+
+**サーバー**は、CGIという古くからの形で書きます。リクエストが届くたびに、プログラムが1回動いて終わります。Goなら、標準の `net/http/cgi` がそのまま使えます。
+
+```go
+func main() {
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "こんにちは", r.URL.Path)
+	})
+	cgi.Serve(nil) // http.ListenAndServe の代わり
+}
+```
+
+- `main.wasm` のあるフォルダーを `open` すると動きます。作り直すと、自動で反映されます。
+- コンテナのターミナルで `./main.wasm 引数` と打つと、コマンドとして動きます。60秒で止まります。
+- `/data` のような絶対パスも、ボリュームも使えます。
+- 変数の値は、次のリクエストには残りません。残すものはファイルに書いてください。
+- ほかのコンテナの呼び出し、スレッド、シンボリックリンクは使えません。
+- CやRustでは、`data/a.txt` のような相対パスの最初の名前が、`/data` のようにコンテナの最上位にもあると、そちらを指します。`..` で作業フォルダーの外に出ることもできません。
+- 使えるのは preview 1（`wasip1`）です。コンポーネント（`wasip2`）には対応していません。
+
 ## ブラウザの中で編集する
 
 最初に1度だけ、このフォルダーで `npm install` を実行します（エディターの本体は約60MBです）。使わなければ要りません。
@@ -278,6 +308,7 @@ npm test
 | `src/build/` | TypeScriptとJSXの変換と、`import` 先の解決 |
 | `src/python/` | Pythonの取得と起動、コンテナのファイルや通信とのつなぎ、`pip` |
 | `src/java/` | Javaの起動と、コンテナのファイルや通信とのつなぎ。Javaの側は `bridge/` にあり、変えたら `build.sh` で `bridge.jar` を作り直す |
+| `src/wasi/` | `.wasm` のプログラムに見せるOSの窓口（WASI）と、HTTPとのつなぎ（CGI） |
 | `src/npm/` | npmパッケージの取得と、`import` の書き換え |
 | `vendor/` | 同梱している外部のコード（es-module-lexer、sucrase、js-yaml） |
 | `src/editor/` | ブラウザの中のエディター（VS Codeとのつなぎ込み） |
